@@ -10,6 +10,7 @@ import org.ib.ibbackend.repository.WhatsAppWebhookEventRepository.QueuedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
@@ -19,6 +20,7 @@ import java.util.Locale;
 import java.util.Optional;
 
 @Service
+@ConditionalOnProperty(prefix = "app.whatsapp", name = "enabled", havingValue = "true")
 public class WhatsAppWebhookEventProcessor {
     private static final Logger log = LoggerFactory.getLogger(WhatsAppWebhookEventProcessor.class);
     private static final String GREETING =

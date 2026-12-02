@@ -3,6 +3,7 @@ package org.ib.ibbackend.controller;
 import org.ib.ibbackend.service.WhatsAppWebhookIngestionService;
 import org.ib.ibbackend.service.WhatsAppWebhookSignatureVerifier;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +23,7 @@ import java.util.Map;
 
 @RestController
 @RequestMapping("/api/v1/webhooks/whatsapp")
+@ConditionalOnProperty(prefix = "app.whatsapp", name = "enabled", havingValue = "true")
 public class WhatsAppWebhookController {
     private static final int MAX_WEBHOOK_BYTES = 1_048_576;
 

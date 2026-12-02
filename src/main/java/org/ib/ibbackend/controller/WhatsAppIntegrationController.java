@@ -13,6 +13,7 @@ import org.ib.ibbackend.security.UserRolePolicy;
 import org.ib.ibbackend.service.AuditLogService;
 import org.ib.ibbackend.service.WhatsAppIntegrationService;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -31,6 +32,7 @@ import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/integrations/whatsapp")
+@ConditionalOnProperty(prefix = "app.whatsapp", name = "enabled", havingValue = "true")
 public class WhatsAppIntegrationController {
     private final UserRepository userRepository;
     private final WhatsAppIntegrationService integrationService;
