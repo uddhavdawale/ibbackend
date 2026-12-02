@@ -71,6 +71,13 @@ public final class UserRolePolicy {
         return ADMIN_USER_MANAGEMENT_ROLES.contains(normalize(role));
     }
 
+    public static boolean canManagePharmacyInventory(String role) {
+        String normalized = normalize(role);
+        return isStoreAdmin(normalized)
+                || "store_manager".equals(normalized)
+                || "inventory_manager".equals(normalized);
+    }
+
     public static boolean canApproveRetailers(String role) {
         return isSystemAdmin(role);
     }

@@ -49,6 +49,10 @@ public interface ProductRepository extends JpaRepository<Product,Long> {
     @Query("SELECT COUNT(p) FROM Product p WHERE p.tenant.id = :tenantId AND p.quantity < p.minStock")
     long countLowStockItemsByTenantId(@Param("tenantId") Long tenantId);
 
+    @Query("SELECT COUNT(p) FROM Product p WHERE p.tenant.id = :tenantId " +
+            "AND p.minStock IS NOT NULL AND p.quantity <= p.minStock")
+    long countPharmacyLowStockItemsByTenantId(@Param("tenantId") Long tenantId);
+
     // Find all products with expiry date (for dashboard)
     @Query("SELECT p FROM Product p WHERE p.expiryDate IS NOT NULL")
     List<Product> findAllWithExpiry();

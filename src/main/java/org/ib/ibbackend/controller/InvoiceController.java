@@ -11,12 +11,14 @@ import org.ib.ibbackend.repository.InvoiceItemRepository;
 import org.ib.ibbackend.repository.InvoiceRepository;
 import org.ib.ibbackend.repository.ProductRepository;
 import org.ib.ibbackend.repository.UserRepository;
+import org.ib.ibbackend.repository.TenantRepository;
 import org.ib.ibbackend.service.AuditLogService;
 import org.ib.ibbackend.service.InventorySecurityService;
 import org.ib.ibbackend.service.InvoiceNumberGenerator;
 import org.ib.ibbackend.service.InvoiceIssuerResolver;
 import org.ib.ibbackend.service.HsnTaxRateService;
 import org.ib.ibbackend.service.PaymentCollectionService;
+import org.ib.ibbackend.pharmacy.service.PharmacyInventoryService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -101,6 +103,9 @@ public class InvoiceController {
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private TenantRepository tenantRepository;
+
     @Autowired(required = false)
     private AuditLogService auditLogService;
     @Autowired(required = false)
@@ -113,6 +118,9 @@ public class InvoiceController {
     private org.ib.ibbackend.service.CustomerProfileService customerProfileService;
     @Autowired
     private PaymentCollectionService paymentCollectionService;
+
+    @Autowired
+    private PharmacyInventoryService pharmacyInventoryService;
 
     @Autowired
     private org.ib.ibbackend.service.InvoiceIdempotencyService invoiceIdempotencyService;
@@ -198,6 +206,8 @@ public class InvoiceController {
         if (tenantId == null) {
             throw new org.springframework.security.access.AccessDeniedException("Access denied");
         }
+        tenantRepository.findByIdForInventoryRead(tenantId)
+                .orElseThrow(() -> new org.springframework.security.access.AccessDeniedException("Access denied"));
 
         return invoiceRepository.findByIdAndTenantIdForUpdate(id, tenantId)
                 .map(invoice -> {
@@ -220,6 +230,8 @@ public class InvoiceController {
                     invoice.setStatus(Invoice.InvoiceStatus.CANCELLED);
                     invoice.setPaymentStatus(Invoice.PaymentStatus.CANCELLED);
                     Invoice saved = invoiceRepository.save(invoice);
+                    saved.setPharmacyBatchAllocations(
+                            pharmacyInventoryService.getInvoiceAllocations(tenantId, "INVOICE", saved.getInvoiceNo()));
                     if (customerProfileService != null) {
                         customerProfileService.refreshLedgerForInvoice(saved);
                     }
@@ -359,6 +371,9 @@ public class InvoiceController {
         return invoiceRepository.findByIdAndTenantId(id, tenantId)
                 .map(invoice -> {
                     hydrateInvoiceOwnership(invoice);
+                    invoice.setPharmacyBatchAllocations(
+                            pharmacyInventoryService.getInvoiceAllocations(tenantId,
+                                    "INVOICE", invoice.getInvoiceNo()));
                     return ResponseEntity.ok(invoice);
                 })
                 .orElse(ResponseEntity.notFound().build());
@@ -449,6 +464,9 @@ public class InvoiceController {
                 Optional<Invoice> replay = invoiceIdempotencyService.claimGstInvoice(
                         tenantId, idempotencyKey, invoiceRequest);
                 if (replay.isPresent()) {
+                    replay.get().setPharmacyBatchAllocations(
+                            pharmacyInventoryService.getInvoiceAllocations(tenantId,
+                                    "INVOICE", replay.get().getInvoiceNo()));
                     return ResponseEntity.ok()
                             .header("Idempotency-Replayed", "true")
                             .body(replay.get());

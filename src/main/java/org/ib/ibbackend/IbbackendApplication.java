@@ -15,7 +15,10 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @SpringBootApplication
 @EnableConfigurationProperties({MailMfaProperties.class, AuditRetentionProperties.class,
         AuthFlowProperties.class})
-@EnableJpaRepositories(basePackages = "org.ib.ibbackend.repository")
+@EnableJpaRepositories(basePackages = {
+        "org.ib.ibbackend.repository",
+        "org.ib.ibbackend.pharmacy.repository"
+})
 @EnableSpringDataWebSupport(pageSerializationMode = EnableSpringDataWebSupport.PageSerializationMode.VIA_DTO)
 @EnableScheduling
 public class IbbackendApplication {

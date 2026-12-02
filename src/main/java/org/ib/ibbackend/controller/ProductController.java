@@ -12,6 +12,7 @@ import org.ib.ibbackend.repository.ProductRepository;
 import org.ib.ibbackend.service.AuditLogService;
 import org.ib.ibbackend.service.HsnTaxRateService;
 import org.ib.ibbackend.service.InventorySecurityService;
+import org.ib.ibbackend.pharmacy.service.PharmacyInventoryService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -21,6 +22,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
 
@@ -37,6 +39,9 @@ public class ProductController {
 
     @Autowired
     private InventorySecurityService inventorySecurityService;
+
+    @Autowired
+    private PharmacyInventoryService pharmacyInventoryService;
 
     @Autowired
     private HsnTaxRateService hsnTaxRateService;
@@ -119,10 +124,18 @@ public class ProductController {
         );
     }
     @PostMapping
+    @Transactional
     public ResponseEntity<?> addProduct(@RequestBody ProductUpsertRequest product) {
         Long tenantId = TenantContext.getCurrentTenant();
         if (tenantId == null) {
             throw new AccessDeniedException("Access denied");
+        }
+        if (pharmacyInventoryService.isPharmacyTenant(tenantId)
+                && product.getQuantity() != null && product.getQuantity() > 0) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "success", false,
+                    "message", "Create the product with zero stock, then receive a batch with expiry details"
+            ));
         }
 
         Product entity = new Product();
@@ -196,7 +209,8 @@ public class ProductController {
     }
 
     @PutMapping("/{id}")
-    public ResponseEntity<Product> updateProduct(@PathVariable Long id, @RequestBody ProductUpsertRequest product) {
+    @Transactional
+    public ResponseEntity<?> updateProduct(@PathVariable Long id, @RequestBody ProductUpsertRequest product) {
         Long tenantId = TenantContext.getCurrentTenant();
         if (tenantId == null) {
             throw new AccessDeniedException("Access denied");
@@ -229,6 +243,14 @@ public class ProductController {
         return productRepository.findByIdAndTenantId(id, tenantId)
                 .map(existing -> {
                     Integer oldQty = existing.getQuantity();
+                    int beforeQty = oldQty == null ? 0 : oldQty;
+                    int targetQty = requestData.getQuantity() == null ? beforeQty : requestData.getQuantity();
+                    if (targetQty > beforeQty && pharmacyInventoryService.isPharmacyTenant(tenantId)) {
+                        return ResponseEntity.badRequest().body(Map.of(
+                                "success", false,
+                                "message", "Use a batch receipt with expiry details to increase pharmacy stock"
+                        ));
+                    }
                     existing.setName(requestData.getName());
                     existing.setSku(resolvedCode);
                     existing.setMinStock(requestData.getMinStock());
@@ -244,8 +266,6 @@ public class ProductController {
                     existing.setCategory(requestData.getCategory());
                     Product saved = productRepository.save(existing);
 
-                    int beforeQty = oldQty == null ? 0 : oldQty;
-                    int targetQty = requestData.getQuantity() == null ? beforeQty : requestData.getQuantity();
                     int delta = targetQty - beforeQty;
                     if (delta != 0) {
                         inventorySecurityService.applyMovement(
@@ -286,30 +306,38 @@ public class ProductController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteProduct(@PathVariable Long id) {
+    @Transactional
+    public ResponseEntity<?> deleteProduct(@PathVariable Long id) {
         Long tenantId = TenantContext.getCurrentTenant();
         if (tenantId == null) {
             throw new AccessDeniedException("Access denied");
         }
 
-        return productRepository.findByIdAndTenantId(id, tenantId)
-                .map(existing -> {
-                    int qty = existing.getQuantity() == null ? 0 : existing.getQuantity();
-                    if (qty > 0) {
-                        inventorySecurityService.applyMovement(
-                                existing.getId(),
-                                -qty,
-                                InventoryMovement.MovementType.WRITE_OFF,
-                                "PRODUCT_DELETE",
-                                String.valueOf(existing.getId()),
-                                "Stock written off during product delete",
-                                false
-                        );
-                    }
-                    productRepository.delete(existing);
-                    auditSuccess("INVENTORY_WRITE_OFF", String.valueOf(id), "Product deleted");
-                    return ResponseEntity.ok().<Void>build();
-                })
-                .orElse(ResponseEntity.notFound().build());
+        Product existing = productRepository.findByIdAndTenantIdForUpdate(id, tenantId)
+                .orElse(null);
+        if (existing == null) {
+            return ResponseEntity.notFound().build();
+        }
+        if (pharmacyInventoryService.hasBatchHistory(tenantId, existing.getId())) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                    "success", false,
+                    "message", "Products with pharmacy batch history cannot be deleted"
+            ));
+        }
+        int qty = existing.getQuantity() == null ? 0 : existing.getQuantity();
+        if (qty > 0) {
+            inventorySecurityService.applyMovement(
+                    existing.getId(),
+                    -qty,
+                    InventoryMovement.MovementType.WRITE_OFF,
+                    "PRODUCT_DELETE",
+                    String.valueOf(existing.getId()),
+                    "Stock written off during product delete",
+                    false
+            );
+        }
+        productRepository.delete(existing);
+        auditSuccess("INVENTORY_WRITE_OFF", String.valueOf(id), "Product deleted");
+        return ResponseEntity.ok().build();
     }
 }

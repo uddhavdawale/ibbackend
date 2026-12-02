@@ -3,6 +3,7 @@ package org.ib.ibbackend.service;
 import org.ib.ibbackend.dto.SignupRequest;
 import org.ib.ibbackend.entity.RetailerStatus;
 import org.ib.ibbackend.entity.Tenant;
+import org.ib.ibbackend.pharmacy.entity.StoreType;
 import org.ib.ibbackend.entity.User;
 import org.ib.ibbackend.repository.TenantRepository;
 import org.ib.ibbackend.security.UserRolePolicy;
@@ -193,7 +194,19 @@ public class UserProvisioningService {
         tenant.setGstin(validGstin(request.getGstin()));
         tenant.setPhone(withinLimit(trimToNull(request.getPhone()), 32));
         tenant.setEmail(email);
+        tenant.setStoreType(resolveStoreType(request.getStoreType()));
         return tenantRepository.save(tenant);
+    }
+
+    private StoreType resolveStoreType(String storeType) {
+        if (storeType == null || storeType.isBlank()) {
+            return StoreType.RETAIL;
+        }
+        try {
+            return StoreType.valueOf(storeType.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Unsupported store type");
+        }
     }
 
     private String validGstin(String value) {

@@ -15,7 +15,8 @@ public class InventoryMovement {
         WRITE_OFF,
         UPLOAD,
         RETURN,
-        EXCHANGE
+        EXCHANGE,
+        RECEIPT
     }
 
     @Id

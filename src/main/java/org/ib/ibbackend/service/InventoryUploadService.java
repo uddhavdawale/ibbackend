@@ -8,12 +8,14 @@ import org.ib.ibbackend.dto.InventoryUploadResult;
 import org.ib.ibbackend.dto.InventoryUploadRow;
 import org.ib.ibbackend.entity.InventoryMovement;
 import org.ib.ibbackend.entity.Product;
+import org.ib.ibbackend.pharmacy.entity.StoreType;
 import org.ib.ibbackend.entity.Tenant;
 import org.ib.ibbackend.entity.User;
 import org.ib.ibbackend.exception.ValidationException;
 import org.ib.ibbackend.filter.TenantContext;
 import org.ib.ibbackend.repository.InventoryMovementRepository;
 import org.ib.ibbackend.repository.ProductRepository;
+import org.ib.ibbackend.repository.TenantRepository;
 import org.ib.ibbackend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -49,24 +51,33 @@ public class InventoryUploadService {
     private final ProductRepository productRepository;
     private final UserRepository userRepository;
     private final InventoryMovementRepository movementRepository;
+    private final TenantRepository tenantRepository;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public InventoryUploadService(ProductRepository productRepository) {
-        this(productRepository, null, null);
+        this(productRepository, null, null, null);
     }
 
     public InventoryUploadService(ProductRepository productRepository,
                                   UserRepository userRepository) {
-        this(productRepository, userRepository, null);
+        this(productRepository, userRepository, null, null);
     }
 
     @Autowired
     public InventoryUploadService(ProductRepository productRepository,
                                   UserRepository userRepository,
-                                  InventoryMovementRepository movementRepository) {
+                                  InventoryMovementRepository movementRepository,
+                                  TenantRepository tenantRepository) {
         this.productRepository = productRepository;
         this.userRepository = userRepository;
         this.movementRepository = movementRepository;
+        this.tenantRepository = tenantRepository;
+    }
+
+    public InventoryUploadService(ProductRepository productRepository,
+                                  UserRepository userRepository,
+                                  InventoryMovementRepository movementRepository) {
+        this(productRepository, userRepository, movementRepository, null);
     }
 
     @Transactional
@@ -81,6 +92,14 @@ public class InventoryUploadService {
         if (userRepository != null) {
             authenticatedUser = resolveAuthenticatedUser(requestedUserId);
             resolvedTenantId = resolveTenantId(authenticatedUser, requestedTenantId);
+        }
+        if (resolvedTenantId != null && tenantRepository != null) {
+            Tenant uploadTenant = tenantRepository.findByIdForInventoryRead(resolvedTenantId)
+                    .orElseThrow(() -> new ValidationException("Tenant could not be resolved for inventory upload"));
+            if (uploadTenant.getStoreType().usesPharmacyInventory()) {
+                throw new ValidationException(
+                        "Bulk inventory upload is disabled for medical/pharmacy stores; receive stock with batch and expiry details");
+            }
         }
 
         List<InventoryUploadRow> rows;

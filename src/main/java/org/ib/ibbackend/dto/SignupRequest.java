@@ -15,6 +15,7 @@ public class SignupRequest {
     private String gstin;
     private String pan;
     private String address;
+    private String storeType;
 
     public String getBusinessName() {
         return businessName;
@@ -98,6 +99,14 @@ public class SignupRequest {
 
     public void setAddress(String address) {
         this.address = address;
+    }
+
+    public String getStoreType() {
+        return storeType;
+    }
+
+    public void setStoreType(String storeType) {
+        this.storeType = storeType;
     }
 
     public String getCity() {

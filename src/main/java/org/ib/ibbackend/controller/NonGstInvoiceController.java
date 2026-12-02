@@ -45,6 +45,10 @@ public class NonGstInvoiceController {
         response.put("issuerAddress", saved.getIssuerAddress());
         response.put("issuerPhone", saved.getIssuerPhone());
         response.put("issuerEmail", saved.getIssuerEmail());
+        if (saved.getPharmacyBatchAllocations() != null
+                && !saved.getPharmacyBatchAllocations().isEmpty()) {
+            response.put("pharmacyBatchAllocations", saved.getPharmacyBatchAllocations());
+        }
         response.put("message", "Non-GST invoice saved successfully");
         ResponseEntity.BodyBuilder responseBuilder = ResponseEntity.ok();
         if (replayed) {

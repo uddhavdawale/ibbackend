@@ -1,6 +1,7 @@
 package org.ib.ibbackend.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonManagedReference;
 import jakarta.persistence.*;
 
@@ -9,6 +10,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import org.ib.ibbackend.pharmacy.dto.PharmacyBatchAllocation;
 
 @Entity
 @Table(name = "non_gst_invoices", uniqueConstraints = {
@@ -95,6 +97,10 @@ public class NonGstInvoice {
     @OneToMany(mappedBy = "invoice", cascade = CascadeType.ALL, orphanRemoval = true)
     @JsonManagedReference
     private List<NonGstInvoiceItem> items = new ArrayList<>();
+
+    @Transient
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<PharmacyBatchAllocation> pharmacyBatchAllocations;
 
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
@@ -291,6 +297,14 @@ public class NonGstInvoice {
 
     public LocalDateTime getCreatedAt() {
         return createdAt;
+    }
+
+    public List<PharmacyBatchAllocation> getPharmacyBatchAllocations() {
+        return pharmacyBatchAllocations;
+    }
+
+    public void setPharmacyBatchAllocations(List<PharmacyBatchAllocation> pharmacyBatchAllocations) {
+        this.pharmacyBatchAllocations = pharmacyBatchAllocations;
     }
 
     public void setCreatedAt(LocalDateTime createdAt) {

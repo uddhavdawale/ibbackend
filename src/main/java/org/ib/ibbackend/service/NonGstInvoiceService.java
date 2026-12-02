@@ -7,9 +7,12 @@ import org.ib.ibbackend.entity.NonGstInvoiceItem;
 import org.ib.ibbackend.entity.Product;
 import org.ib.ibbackend.entity.Tenant;
 import org.ib.ibbackend.entity.User;
+import org.ib.ibbackend.pharmacy.dto.PharmacyBatchAllocation;
+import org.ib.ibbackend.pharmacy.service.PharmacyInventoryService;
 import org.ib.ibbackend.filter.TenantContext;
 import org.ib.ibbackend.repository.NonGstInvoiceRepository;
 import org.ib.ibbackend.repository.ProductRepository;
+import org.ib.ibbackend.repository.TenantRepository;
 import org.ib.ibbackend.repository.UserRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -46,6 +49,8 @@ public class NonGstInvoiceService {
     private final CustomerProfileService customerProfileService;
     private final PaymentCollectionService paymentCollectionService;
     private final InvoiceIdempotencyService invoiceIdempotencyService;
+    private final TenantRepository tenantRepository;
+    private final PharmacyInventoryService pharmacyInventoryService;
 
     @Autowired
     private SellOrderAdjustmentSupport sellOrderAdjustmentSupport;
@@ -59,7 +64,9 @@ public class NonGstInvoiceService {
             InventorySecurityService inventorySecurityService,
             CustomerProfileService customerProfileService,
             PaymentCollectionService paymentCollectionService,
-            InvoiceIdempotencyService invoiceIdempotencyService
+            InvoiceIdempotencyService invoiceIdempotencyService,
+            TenantRepository tenantRepository,
+            PharmacyInventoryService pharmacyInventoryService
     ) {
         this.nonGstInvoiceRepository = nonGstInvoiceRepository;
         this.productRepository = productRepository;
@@ -69,6 +76,39 @@ public class NonGstInvoiceService {
         this.customerProfileService = customerProfileService;
         this.paymentCollectionService = paymentCollectionService;
         this.invoiceIdempotencyService = invoiceIdempotencyService;
+        this.tenantRepository = tenantRepository;
+        this.pharmacyInventoryService = pharmacyInventoryService;
+    }
+
+    public NonGstInvoiceService(
+            NonGstInvoiceRepository nonGstInvoiceRepository,
+            ProductRepository productRepository,
+            UserRepository userRepository,
+            AuditLogService auditLogService,
+            InventorySecurityService inventorySecurityService,
+            CustomerProfileService customerProfileService,
+            PaymentCollectionService paymentCollectionService,
+            InvoiceIdempotencyService invoiceIdempotencyService,
+            TenantRepository tenantRepository
+    ) {
+        this(nonGstInvoiceRepository, productRepository, userRepository, auditLogService,
+                inventorySecurityService, customerProfileService, paymentCollectionService,
+                invoiceIdempotencyService, tenantRepository, null);
+    }
+
+    public NonGstInvoiceService(
+            NonGstInvoiceRepository nonGstInvoiceRepository,
+            ProductRepository productRepository,
+            UserRepository userRepository,
+            AuditLogService auditLogService,
+            InventorySecurityService inventorySecurityService,
+            CustomerProfileService customerProfileService,
+            PaymentCollectionService paymentCollectionService,
+            InvoiceIdempotencyService invoiceIdempotencyService
+    ) {
+        this(nonGstInvoiceRepository, productRepository, userRepository, auditLogService,
+                inventorySecurityService, customerProfileService, paymentCollectionService,
+                invoiceIdempotencyService, null);
     }
 
     public NonGstInvoiceService(
@@ -90,6 +130,9 @@ public class NonGstInvoiceService {
         if (tenantId == null) {
             throw new AccessDeniedException("Access denied");
         }
+        if (tenantRepository != null && tenantRepository.findByIdForInventoryRead(tenantId).isEmpty()) {
+            throw new AccessDeniedException("Access denied");
+        }
 
         User currentUser = resolveCurrentUser();
         if (currentUser.getTenant() == null || currentUser.getTenant().getId() != Math.toIntExact(tenantId)) {
@@ -102,6 +145,7 @@ public class NonGstInvoiceService {
             }
             var replay = invoiceIdempotencyService.claimNonGstInvoice(tenantId, idempotencyKey, request);
             if (replay.isPresent()) {
+                attachPharmacyBatchAllocations(replay.get(), tenantId);
                 return new CreationResult(replay.get(), true);
             }
         }
@@ -227,6 +271,7 @@ public class NonGstInvoiceService {
 
         invoice.setItems(items);
         NonGstInvoice saved = nonGstInvoiceRepository.save(invoice);
+        attachPharmacyBatchAllocations(saved, tenantId);
         if (idempotencyKey != null) {
             invoiceIdempotencyService.completeNonGstInvoice(tenantId, idempotencyKey, saved.getId());
         }
@@ -389,7 +434,21 @@ public class NonGstInvoiceService {
             itemData.put("itemTotal", item.getItemTotal());
             return itemData;
         }).toList());
+        List<PharmacyBatchAllocation> batchAllocations = pharmacyInventoryService == null
+                ? List.of()
+                : pharmacyInventoryService.getInvoiceAllocations(tenantId, "NON_GST_INVOICE", invoice.getInvoiceNo());
+        if (!batchAllocations.isEmpty()) {
+            data.put("pharmacyBatchAllocations", batchAllocations);
+        }
         return data;
+    }
+
+    private void attachPharmacyBatchAllocations(NonGstInvoice invoice, Long tenantId) {
+        if (pharmacyInventoryService != null) {
+            invoice.setPharmacyBatchAllocations(
+                    pharmacyInventoryService.getInvoiceAllocations(tenantId,
+                            "NON_GST_INVOICE", invoice.getInvoiceNo()));
+        }
     }
 
     @Transactional

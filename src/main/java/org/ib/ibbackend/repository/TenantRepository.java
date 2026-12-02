@@ -21,6 +21,10 @@ public interface TenantRepository extends JpaRepository<Tenant, Long> {
     @Query("select t from Tenant t where t.id = :id")
     Optional<Tenant> findByIdForUpdate(@Param("id") Long id);
 
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("select t from Tenant t where t.id = :id")
+    Optional<Tenant> findByIdForInventoryRead(@Param("id") Long id);
+
     @Query("""
             select t from Tenant t
             where :search is null or :search = ''

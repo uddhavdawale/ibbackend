@@ -7,6 +7,7 @@ import org.ib.ibbackend.entity.Product;
 import org.ib.ibbackend.filter.TenantContext;
 import org.ib.ibbackend.repository.ProductRepository;
 import org.ib.ibbackend.service.InventorySecurityService;
+import org.ib.ibbackend.pharmacy.service.PharmacyInventoryService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,6 +36,9 @@ class ProductControllerTest {
 
     @Mock
     private InventorySecurityService inventorySecurityService;
+
+    @Mock
+    private PharmacyInventoryService pharmacyInventoryService;
 
     @InjectMocks
     private ProductController productController;

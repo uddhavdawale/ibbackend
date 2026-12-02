@@ -12,9 +12,11 @@ import org.ib.ibbackend.repository.HsnTaxRateRepository;
 import org.ib.ibbackend.repository.InvoiceRepository;
 import org.ib.ibbackend.repository.ProductRepository;
 import org.ib.ibbackend.repository.UserRepository;
+import org.ib.ibbackend.repository.TenantRepository;
 import org.ib.ibbackend.service.HsnTaxRateService;
 import org.ib.ibbackend.service.InvoiceIdempotencyService;
 import org.ib.ibbackend.service.PaymentCollectionService;
+import org.ib.ibbackend.pharmacy.service.PharmacyInventoryService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
@@ -143,7 +145,10 @@ class InvoiceTaxCalculationTest {
         ProductRepository productRepository = mock(ProductRepository.class);
         InvoiceRepository invoiceRepository = mock(InvoiceRepository.class);
         UserRepository userRepository = mock(UserRepository.class);
+        TenantRepository tenantRepository = mock(TenantRepository.class);
         InvoiceIdempotencyService idempotencyService = mock(InvoiceIdempotencyService.class);
+        ReflectionTestUtils.setField(controller, "tenantRepository", tenantRepository);
+        ReflectionTestUtils.setField(controller, "pharmacyInventoryService", mock(PharmacyInventoryService.class));
         ReflectionTestUtils.setField(controller, "productRepository", productRepository);
         ReflectionTestUtils.setField(controller, "invoiceRepository", invoiceRepository);
         ReflectionTestUtils.setField(controller, "userRepository", userRepository);
@@ -151,6 +156,7 @@ class InvoiceTaxCalculationTest {
 
         Tenant tenant = new Tenant();
         tenant.setId(7);
+        when(tenantRepository.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
         User user = new User();
         user.setTenant(tenant);
         when(userRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(user));
@@ -195,14 +201,18 @@ class InvoiceTaxCalculationTest {
         InvoiceRepository invoiceRepository = mock(InvoiceRepository.class);
         UserRepository userRepository = mock(UserRepository.class);
         HsnTaxRateRepository rateRepository = mock(HsnTaxRateRepository.class);
+        TenantRepository tenantRepository = mock(TenantRepository.class);
         ReflectionTestUtils.setField(controller, "productRepository", productRepository);
         ReflectionTestUtils.setField(controller, "invoiceRepository", invoiceRepository);
         ReflectionTestUtils.setField(controller, "userRepository", userRepository);
+        ReflectionTestUtils.setField(controller, "tenantRepository", tenantRepository);
+        ReflectionTestUtils.setField(controller, "pharmacyInventoryService", mock(PharmacyInventoryService.class));
         ReflectionTestUtils.setField(controller, "paymentCollectionService", mock(PaymentCollectionService.class));
         ReflectionTestUtils.setField(controller, "hsnTaxRateService", new HsnTaxRateService(rateRepository));
 
         Tenant tenant = new Tenant();
         tenant.setId(7);
+        when(tenantRepository.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
         tenant.setState("Maharashtra");
         tenant.setGstin(sellerStateCode + "ABCDE1234F1Z5");
         User user = new User();

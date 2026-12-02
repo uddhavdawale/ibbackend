@@ -2,11 +2,13 @@
 package org.ib.ibbackend.entity;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonManagedReference;
 import jakarta.persistence.*;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import org.ib.ibbackend.pharmacy.dto.PharmacyBatchAllocation;
 
 @Entity
 @Table(name = "invoices", uniqueConstraints = {
@@ -81,6 +83,10 @@ public class Invoice {
 
     @Transient
     private Long userId;
+
+    @Transient
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<PharmacyBatchAllocation> pharmacyBatchAllocations;
 
     @Column(name = "customer_email", length = 255)
     private String customerEmail;
@@ -194,6 +200,14 @@ public class Invoice {
 
     public Long getUserId() { return userId; }
     public void setUserId(Long userId) { this.userId = userId; }
+
+    public List<PharmacyBatchAllocation> getPharmacyBatchAllocations() {
+        return pharmacyBatchAllocations;
+    }
+
+    public void setPharmacyBatchAllocations(List<PharmacyBatchAllocation> pharmacyBatchAllocations) {
+        this.pharmacyBatchAllocations = pharmacyBatchAllocations;
+    }
 
     public String getCustomerEmail() { return customerEmail; }
     public void setCustomerEmail(String customerEmail) { this.customerEmail = customerEmail; }
