@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-03
 **Backend scope:** MEDICAL and PHARMACY tenants
-**Frontend status:** This repository contains the backend/API implementation. Supplier procurement, stocktake, customer-return inspection, and expired-stock disposal UI screens are not in this repository.
+**Frontend status:** This repository contains the backend/API implementation. Supplier procurement, stocktake, customer-return inspection, expired-stock disposal, replenishment, and expiry-action UI screens are not in this repository.
 
 ## 1. Purpose
 
@@ -19,7 +19,7 @@ Existing direct pharmacy stock receipts, pharmacy FEFO checkout, invoice cancell
 - Read `GET /api/tenant/store-profile` and show pharmacy features only when `pharmacyInventoryEnabled` is `true` (`storeType` is `MEDICAL` or `PHARMACY`).
 - Resolve tenant from the authenticated session. Do not send tenant IDs or let the user select another tenant.
 - All procurement reads require a valid authenticated user belonging to the current tenant.
-- Supplier/order/receipt/invoice/payment/return/cancel and inventory-changing operations (stocktake, return release, expired disposal) require one of the existing pharmacy inventory roles: `store_admin`, `store_manager`, or `inventory_manager`.
+- Supplier/order/receipt/invoice/payment/return/cancel writes, inventory mutations (stocktake, return release, and expired disposal), and all expiry-action endpoints require one of the existing pharmacy inventory roles: `store_admin`, `store_manager`, or `inventory_manager`. Tenant-scoped inventory and replenishment reads require an authenticated active user belonging to the current tenant.
 - Apply existing product catalog and billing permissions for product selection and customer checkout.
 - Handle `401` with the existing sign-in flow, `403` as an access/role denial, `404` as a missing or disabled resource, `400` as input or business validation, and `409` as a conflict that needs review.
 - Do not put patient names, prescriptions, or clinical information into supplier, batch, note, or reference fields.
@@ -58,6 +58,12 @@ Inventory/support endpoints used by connected screens:
 | `POST` | `/api/pharmacy/inventory/batches/{id}/release-customer-return` | Record inspection and release accepted quantity into a verified batch |
 | `GET` | `/api/pharmacy/inventory/expired-disposals` | Paged history of expired-batch disposals |
 | `POST` | `/api/pharmacy/inventory/batches/{id}/dispose-expired` | Record controlled disposal of an expired batch |
+| `GET` | `/api/pharmacy/inventory/replenishment-recommendations` | Paged, read-only minimum-stock replenishment advice |
+| `GET` | `/api/pharmacy/inventory/expiry-actions/candidates` | Paged in-date batches approaching expiry |
+| `GET` | `/api/pharmacy/inventory/expiry-actions` | Paged expiry action queue with optional filters |
+| `GET` | `/api/pharmacy/inventory/expiry-actions/{id}` | Read one expiry action |
+| `POST` | `/api/pharmacy/inventory/expiry-actions` | Assign an expiry follow-up action to a batch |
+| `PUT` | `/api/pharmacy/inventory/expiry-actions/{id}` | Update an action using its expected version |
 | `POST` | `/api/invoices` or `/api/non-gst-invoices` | Existing GST / non-GST checkout |
 | `POST` | `/api/returns` | Existing customer return workflow |
 
@@ -341,6 +347,58 @@ Required header: `Idempotency-Key: <unique key for this disposal>`
 - The response includes batch/product IDs, expiry date, disposed quantity, remaining quantities, method, reference, and `idempotentReplay`. History is available from `GET /api/pharmacy/inventory/expired-disposals`.
 - Keep the same key and payload for an uncertain retry. A changed payload with that key is a conflict.
 
+### 4.11 Replenishment recommendations
+
+`GET /api/pharmacy/inventory/replenishment-recommendations?page=0&size=50`
+
+The endpoint returns only products with configured `minimumStock > 0` whose positive, saleable, unexpired (or undated) batch quantity is below that minimum. Each row includes:
+
+```json
+{
+  "productId": 18,
+  "productName": "Example tablets",
+  "sku": "MED-018",
+  "minimumStock": 20,
+  "productQuantity": 7,
+  "batchQuantity": 7,
+  "saleableQuantity": 5,
+  "inventoryConsistent": true,
+  "reviewRequired": false,
+  "suggestedOrderQuantity": 15,
+  "basis": "MINIMUM_STOCK_GAP"
+}
+```
+
+- Treat `suggestedOrderQuantity` as a starting point for staff review, not a generated purchase order. This calculation does not use sales velocity, supplier lead time, pack size, open purchase orders, or forecast demand.
+- `productQuantity` and `batchQuantity` include the current stored totals. When these differ, `inventoryConsistent` is false, `reviewRequired` is true, and the suggestion is zero; reconcile stock before ordering.
+- The list is paginated, tenant-scoped, and read-only. Creating or approving a purchase order remains a separate explicit user action.
+
+### 4.12 Expiry follow-up action queue
+
+**Find candidates:** `GET /api/pharmacy/inventory/expiry-actions/candidates?withinDays=90&page=0&size=50`
+
+`withinDays` must be between 1 and 365. Candidates have positive, saleable stock and an expiry date from today through the requested window. They include batch/product IDs, batch number, expiry date, days until expiry, and current available quantity.
+
+**Create an action:** `POST /api/pharmacy/inventory/expiry-actions`
+
+```json
+{
+  "batchId": 72,
+  "assignedUserId": 9,
+  "dueDate": "2027-01-15",
+  "note": "Check return eligibility and separate from shelf stock"
+}
+```
+
+- Assignee is optional. When supplied, it must be an active same-tenant inventory manager, store manager, or store admin. Never send a tenant ID.
+- Due date must be today or later and no later than the batch expiry. The batch must still have positive saleable stock and not be expired.
+- A batch can have only one `OPEN` or `IN_PROGRESS` action. A duplicate active action returns `409`; refresh the queue before retrying.
+- Actions use `OPEN`, `IN_PROGRESS`, `REVIEWED`, and `CANCELLED`. Updates include the current `version` as `expectedVersion`; on `409`, reload the item and resolve the conflict rather than overwriting.
+- `REVIEWED` and `CANCELLED` are terminal. Updates return the batch, assignment, note, due date, status, audit user IDs/timestamps, and new version.
+- List filters are `status`, `assignedUserId`, `dueFrom`, and `dueTo`; page size is capped at 100. Show overdue state from `dueDate` in the UI.
+- Keep notes operational and non-clinical. Do not put patient names, prescriptions, or other sensitive health information in notes.
+- This is an on-demand task queue. The backend does not send push/email reminders or run scheduled expiry polling; the UI should load candidates and actions when the user opens or refreshes the screen.
+
 ## 5. Response models and UI state
 
 ### 5.1 Order statuses
@@ -385,7 +443,9 @@ Supplier and purchase-order lists are Spring Data `Page` responses, with content
 9. **Stocktake:** let an authorized manager start from a current batch list, capture physical quantity per batch, and submit the batch ID, expected system quantity, counted quantity, and reason. If the server reports a stale count (`409`), refresh and recount rather than overwriting.
 10. **Customer-return inspection:** show only batches from the held-return endpoint. Require the actual manufacturer batch, expiry, inspected quantity, and inspection note. Explain that only inspected units become saleable and the refund is a separate workflow.
 11. **Expired stock disposal:** show expired positive-quantity batches, require the disposal method and reason, confirm the quantity being removed, and refresh the batch, expiry alerts, and disposal history on success.
-12. **After mutations:** refresh the affected order, supplier payable summary, batch balances, alerts, and any relevant movement history. Keep status, success, and error state explicit.
+12. **Replenishment:** show the read-only suggestions with minimum, saleable, and total quantities. Flag inconsistent totals for stock review; let staff open the separate purchase-order form to proceed.
+13. **Expiry follow-up:** show candidates with soonest expiry first; allow an authorized manager to assign a due date and staff member; provide status, assignee, and due-date filters; refresh after create/update and handle version conflicts.
+14. **After mutations:** refresh the affected order, supplier payable summary, batch balances, alerts, and any relevant movement history. Keep status, success, and error state explicit.
 
 Use the existing design system and authenticated HTTP client. Keep filters and forms keyboard accessible; label units and dates; use text/icon indicators alongside colors for expiry and status; support loading, empty, retry, and permission-denied states.
 
@@ -412,7 +472,7 @@ The current backend does not provide:
 - Supplier payment update, void, refund, or payment-list endpoint outside order detail.
 - Paginated receipt/payment/return histories within order detail.
 - Frontend screens; API availability does not mean the user's deployed app already exposes these actions.
-- Bank-statement reconciliation, automated replenishment recommendations, and expiry reminder scheduling.
+- Bank-statement/accounting reconciliation, sales-velocity or lead-time replenishment forecasts, purchase-order auto-creation, and scheduled/push expiry reminders.
 - Pharmacy prescription validation, controlled-drug register, recall workflows, or regulatory reporting.
 
 Do not imply these features in labels, totals, or completion messaging. If the product requires editable orders, multiple supplier bills, payment reversals, or large-scale paginated order histories, request an API extension before implementing an unsafe client-side workaround.
@@ -421,10 +481,11 @@ Supplier payments and credits are procurement records. They do not update custom
 
 ## 9. Deployment and verification
 
-- Apply Flyway migrations `V46__add_pharmacy_supplier_procurement.sql` and `V47__add_pharmacy_stocktake_and_return_release.sql` before the frontend calls the corresponding routes.
+- Apply Flyway migrations `V46__add_pharmacy_supplier_procurement.sql`, `V47__add_pharmacy_stocktake_and_return_release.sql`, and `V48__add_pharmacy_expiry_actions.sql` before the frontend calls the corresponding routes.
+- Replenishment recommendations do not require a schema migration; the API is advisory and does not create purchase orders.
 - The expired-disposal workflow uses the existing batch and movement tables; it does not require another schema migration.
 - Ensure the frontend uses its existing authenticated client and tenant context; no tenant ID should be sent.
-- Latest full backend test run passed: **281 tests**, including procurement receipt/replay, payable limits, supplier balances, supplier returns, stocktake, customer-return inspection, and expired-stock disposal/access-control cases.
+- Run the current backend test suite before release; targeted tests cover replenishment mapping and expiry-action assignment, tenant isolation, stale-version conflicts, and role denial.
 - Suggested frontend acceptance checks:
   - Retail tenant does not see procurement controls and existing retail screens behave as before.
   - Medical/pharmacy tenant can create a supplier and order with existing tenant products.
@@ -433,6 +494,8 @@ Supplier payments and credits are procurement records. They do not update custom
   - Matching retry does not duplicate receipt/payment/return; changed payload with reused key shows conflict.
   - Invoice, payment, supplier credit, and outstanding amount refresh consistently.
   - Supplier return reduces the selected batch and product quantity and increases supplier credit.
+  - Replenishment excludes non-saleable/expired stock, flags mismatched stock totals, and never creates an order.
+  - Expiry actions cannot be assigned across tenants, cannot duplicate an active action for a batch, and reject stale versions.
   - Checkout continues to use existing invoice APIs and displays batch allocation information when returned.
 
 ## 10. Relevant backend references
@@ -443,5 +506,8 @@ Supplier payments and credits are procurement records. They do not update custom
 - Database migration: `src/main/resources/db/migration/V46__add_pharmacy_supplier_procurement.sql`
 - Stocktake and held-return API: `src/main/java/org/ib/ibbackend/pharmacy/controller/PharmacyInventoryController.java`
 - Stocktake and held-return migration: `src/main/resources/db/migration/V47__add_pharmacy_stocktake_and_return_release.sql`
+- Replenishment endpoint: `src/main/java/org/ib/ibbackend/pharmacy/service/PharmacyInventoryService.java`
+- Expiry action API/service: `src/main/java/org/ib/ibbackend/pharmacy/controller/PharmacyExpiryActionController.java`, `src/main/java/org/ib/ibbackend/pharmacy/service/PharmacyExpiryActionService.java`
+- Expiry action migration: `src/main/resources/db/migration/V48__add_pharmacy_expiry_actions.sql`
 - User workflow guide: `docs/RETAIL_365_MEDICAL_PHARMACY_SUPPLIER_USER_GUIDE_v2.docx`
 - Existing batch/expiry integration notes: `docs/FRONTEND_PHARMACY_INVENTORY_IMPLEMENTATION_REPORT.md`

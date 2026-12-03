@@ -60,6 +60,13 @@ public class PharmacyInventoryController {
         return pharmacyInventoryService.getAlerts(expiryWindowDays);
     }
 
+    @GetMapping("/replenishment-recommendations")
+    public Page<Map<String, Object>> listReplenishmentRecommendations(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return pharmacyInventoryService.listReplenishmentRecommendations(page, size);
+    }
+
     @GetMapping("/movements")
     public Page<Map<String, Object>> listMovements(
             @RequestParam(required = false) Long productId,

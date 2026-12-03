@@ -229,6 +229,38 @@ public class PharmacyInventoryService {
     }
 
     @Transactional(readOnly = true)
+    public Page<Map<String, Object>> listReplenishmentRecommendations(int page, int size) {
+        Long tenantId = requirePharmacyTenant();
+        Pageable pageable = PageRequest.of(Math.max(page, 0), safePageSize(size));
+        LocalDate today = LocalDate.now();
+        return productRepository.findPharmacyReplenishmentCandidates(tenantId, today, pageable)
+                .map(candidate -> {
+                    long productQuantity = candidate.getProductQuantity() == null
+                            ? 0 : candidate.getProductQuantity();
+                    long batchQuantity = candidate.getBatchQuantity() == null
+                            ? 0 : candidate.getBatchQuantity();
+                    long saleableQuantity = candidate.getSaleableQuantity() == null
+                            ? 0 : candidate.getSaleableQuantity();
+                    boolean consistent = productQuantity == batchQuantity;
+                    int minimumStock = candidate.getMinimumStock();
+                    Map<String, Object> recommendation = new LinkedHashMap<>();
+                    recommendation.put("productId", candidate.getProductId());
+                    recommendation.put("productName", candidate.getProductName());
+                    recommendation.put("sku", candidate.getSku());
+                    recommendation.put("minimumStock", minimumStock);
+                    recommendation.put("productQuantity", productQuantity);
+                    recommendation.put("batchQuantity", batchQuantity);
+                    recommendation.put("saleableQuantity", saleableQuantity);
+                    recommendation.put("inventoryConsistent", consistent);
+                    recommendation.put("reviewRequired", !consistent);
+                    recommendation.put("suggestedOrderQuantity", consistent
+                            ? (int) Math.max(0, minimumStock - saleableQuantity) : 0);
+                    recommendation.put("basis", "MINIMUM_STOCK_GAP");
+                    return recommendation;
+                });
+    }
+
+    @Transactional(readOnly = true)
     public Page<Map<String, Object>> listMovements(Long productId, LocalDate from, LocalDate to,
                                                      int page, int size) {
         Long tenantId = requirePharmacyTenant();

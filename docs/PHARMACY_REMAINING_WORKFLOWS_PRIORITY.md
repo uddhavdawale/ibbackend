@@ -4,10 +4,10 @@ This priority list reflects the backend capabilities in this repository. Priorit
 
 | Priority | Workflow | Status | What remains |
 |---|---|---|---|
-| 1 | Procurement, stocktake, and customer-return screens | Frontend work required | Build screens that call the existing procurement APIs and the new batch stocktake and held-return inspection APIs. This backend repository does not contain the medical-store frontend. |
-| 2 | Supplier bill and payment reconciliation | Partially supported | Supplier invoices, payments, credits, and outstanding balances are recorded. Add reconciliation against bank statements, accounting software, and supplier statements. |
-| 3 | Expiry and near-expiry operations | Backend disposal flow added; UI and reminders remain | Expired batches now have a dedicated, idempotent disposal record. Add the expired-stock screen, scheduled reminders, and staff assignment. |
-| 4 | Replenishment planning | Not implemented | Recommend purchase quantities using sales velocity, minimum stock, supplier lead time, and available saleable batches. Keep ordering approval with the store. |
+| 1 | Pharmacy workflow screens | Frontend work required | Build procurement, stocktake, held-return inspection/release, expired disposal, replenishment recommendation, and expiry-action screens against the existing API contracts. This backend repository does not contain the medical-store frontend. |
+| 2 | Supplier bill and payment reconciliation | Partially supported | Supplier invoices, payments, credits, and outstanding balances are recorded. Add reconciliation against bank statements, accounting software, and supplier statements; decide statement formats/integration first. |
+| 3 | Expiry and near-expiry operations | Backend flows available; UI and notifications remain | Expired stock disposal and an assigned expiry follow-up queue are available. Add screens; scheduled or push reminders are not implemented. |
+| 4 | Replenishment planning | Basic advisory available | Minimum-stock gap recommendations are available. Improve with approved sales-velocity and supplier lead-time data, open orders, pack sizes, and forecasts only when requirements are defined. Keep ordering approval with the store. |
 | 5 | Prescription and controlled-medicine compliance | Not implemented | Confirm local legal requirements, then add prescription capture/validation, restricted-product permissions, registers, and required reports. |
 | 6 | Multi-branch stock transfers | Not implemented | Add a transfer request, dispatch, receipt, and in-transit ledger that preserves batch and expiry identity across stores. |
 
@@ -30,4 +30,11 @@ The new APIs are under `/api/pharmacy/inventory`:
 
 Authorized inventory staff can record disposal only when a batch expiry date is before today. The transaction verifies product/batch totals, records the approved disposal method and reason, reduces batch and product quantities, writes both existing inventory ledgers, and uses an idempotency key to prevent duplicate disposal on retries. This does not implement a legal disposal policy, automatic reminders, or supplier credits; use the supplier-return workflow when medicine is returned to a vendor.
 
-These are backend capabilities; user-facing navigation and forms still need to be added by the frontend team. See [the procurement flow guide](./PHARMACY_SUPPLIER_PROCUREMENT_FLOW.md) for supplier purchasing and receiving.
+## Newly delivered replenishment and expiry follow-up
+
+- **Replenishment recommendations:** a tenant-scoped paged read endpoint lists products whose configured minimum stock exceeds current saleable, unexpired batch stock. It reports product/batch quantity consistency and suggests only the minimum-stock gap. It does not forecast demand or create purchase orders.
+- **Expiry follow-up actions:** authorized inventory staff can list in-date expiry candidates, assign an operational review task to an active same-tenant inventory manager/store manager/store admin, and update it through `OPEN`, `IN_PROGRESS`, `REVIEWED`, or `CANCELLED`. The database prevents multiple active actions for the same tenant/batch; updates use a version check.
+- Both flows are on-demand. No scheduler, push/email delivery, or background polling was added, keeping cloud usage and operational cost low.
+- Expiry actions require Flyway migration `V48__add_pharmacy_expiry_actions.sql`. Replenishment uses existing product and batch tables.
+
+The backend remains only part of the rollout: frontend navigation, forms, and role-aware states still need to be delivered. Bank reconciliation also remains open because the source statement formats and accounting integration are not defined. See [the procurement flow guide](./PHARMACY_SUPPLIER_PROCUREMENT_FLOW.md) for supplier purchasing and receiving, and [the frontend handoff](./FRONTEND_PHARMACY_SUPPLIER_PROCUREMENT_IMPLEMENTATION_REPORT.md) for API details.

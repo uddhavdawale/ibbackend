@@ -1,6 +1,7 @@
 package org.ib.ibbackend.repository;
 
 import org.ib.ibbackend.entity.Product;
+import org.ib.ibbackend.pharmacy.repository.PharmacyReplenishmentCandidate;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -36,6 +37,56 @@ public interface ProductRepository extends JpaRepository<Product,Long> {
     boolean existsBySkuAndPoNumberAndTenantIdAndIdNot(String sku, String poNumber, Long tenantId, Long id);
 
     Page<Product> findByTenantId(Long tenantId, Pageable pageable);
+
+    @Query(value = """
+            SELECT p.id AS "productId",
+                   p.name AS "productName",
+                   p.sku AS "sku",
+                   p.min_stock AS "minimumStock",
+                   COALESCE(p.quantity, 0) AS "productQuantity",
+                   COALESCE(SUM(b.available_quantity), 0) AS "batchQuantity",
+                   COALESCE(SUM(CASE
+                       WHEN b.available_quantity > 0
+                        AND b.saleable = TRUE
+                        AND (b.expiry_date IS NULL OR b.expiry_date >= :today)
+                       THEN b.available_quantity ELSE 0 END), 0) AS "saleableQuantity"
+            FROM products p
+            LEFT JOIN pharmacy_batches b
+              ON b.tenant_id = p.tenant_id AND b.product_id = p.id
+            WHERE p.tenant_id = :tenantId
+              AND p.min_stock IS NOT NULL AND p.min_stock > 0
+            GROUP BY p.id, p.name, p.sku, p.min_stock, p.quantity
+            HAVING COALESCE(SUM(CASE
+                       WHEN b.available_quantity > 0
+                        AND b.saleable = TRUE
+                        AND (b.expiry_date IS NULL OR b.expiry_date >= :today)
+                       THEN b.available_quantity ELSE 0 END), 0) < p.min_stock
+            ORDER BY p.min_stock - COALESCE(SUM(CASE
+                       WHEN b.available_quantity > 0
+                        AND b.saleable = TRUE
+                        AND (b.expiry_date IS NULL OR b.expiry_date >= :today)
+                       THEN b.available_quantity ELSE 0 END), 0) DESC,
+                     p.name ASC, p.id ASC
+            """, countQuery = """
+            SELECT COUNT(*) FROM (
+                SELECT p.id
+                FROM products p
+                LEFT JOIN pharmacy_batches b
+                  ON b.tenant_id = p.tenant_id AND b.product_id = p.id
+                WHERE p.tenant_id = :tenantId
+                  AND p.min_stock IS NOT NULL AND p.min_stock > 0
+                GROUP BY p.id, p.min_stock
+                HAVING COALESCE(SUM(CASE
+                           WHEN b.available_quantity > 0
+                            AND b.saleable = TRUE
+                            AND (b.expiry_date IS NULL OR b.expiry_date >= :today)
+                           THEN b.available_quantity ELSE 0 END), 0) < p.min_stock
+            ) candidates
+            """, nativeQuery = true)
+    Page<PharmacyReplenishmentCandidate> findPharmacyReplenishmentCandidates(
+            @Param("tenantId") Long tenantId,
+            @Param("today") LocalDate today,
+            Pageable pageable);
     Optional<Product> findByIdAndTenantId(Long id, Long tenantId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

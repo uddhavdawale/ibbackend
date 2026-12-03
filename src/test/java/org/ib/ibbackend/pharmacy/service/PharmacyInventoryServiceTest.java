@@ -518,6 +518,37 @@ class PharmacyInventoryServiceTest {
         verify(batches, never()).findByIdAndTenantId(anyLong(), anyLong());
     }
 
+    @Test
+    void recommendsOnlySaleableStockGapAndFlagsQuantityInconsistency() {
+        PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
+        PharmacyBatchMovementRepository batchMovements = mock(PharmacyBatchMovementRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        PharmacyInventoryService service = new PharmacyInventoryService(
+                batches, batchMovements, products, tenants, mock(InventoryMovementRepository.class), users,
+                mock(PharmacyStocktakeRepository.class));
+        Tenant tenant = pharmacyTenant();
+        when(tenants.findById(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail("owner@example.com")).thenReturn(Optional.of(owner(tenant)));
+        when(products.findPharmacyReplenishmentCandidates(eq(7L), any(LocalDate.class), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(
+                        replenishmentCandidate(1L, 10, 12, 12L, 4L),
+                        replenishmentCandidate(2L, 10, 10, 9L, 1L))));
+        TenantContext.setCurrentTenant(7L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+
+        var result = service.listReplenishmentRecommendations(0, 50);
+
+        assertEquals(2, result.getTotalElements());
+        assertEquals(6, result.getContent().get(0).get("suggestedOrderQuantity"));
+        assertEquals(true, result.getContent().get(0).get("inventoryConsistent"));
+        assertEquals(0, result.getContent().get(1).get("suggestedOrderQuantity"));
+        assertEquals(true, result.getContent().get(1).get("reviewRequired"));
+        verify(products).findPharmacyReplenishmentCandidates(eq(7L), any(LocalDate.class), any(Pageable.class));
+    }
+
     private Tenant pharmacyTenant() {
         Tenant tenant = new Tenant();
         tenant.setId(7);
@@ -531,6 +562,20 @@ class PharmacyInventoryServiceTest {
         owner.setRole("store_admin");
         owner.setTenant(tenant);
         return owner;
+    }
+
+    private PharmacyReplenishmentCandidate replenishmentCandidate(Long productId, int minimumStock,
+                                                                   int productQuantity, long batchQuantity,
+                                                                   long saleableQuantity) {
+        return new PharmacyReplenishmentCandidate() {
+            public Long getProductId() { return productId; }
+            public String getProductName() { return "Medicine " + productId; }
+            public String getSku() { return "SKU-" + productId; }
+            public Integer getMinimumStock() { return minimumStock; }
+            public Integer getProductQuantity() { return productQuantity; }
+            public Long getBatchQuantity() { return batchQuantity; }
+            public Long getSaleableQuantity() { return saleableQuantity; }
+        };
     }
 
     private PharmacyInventoryService service(PharmacyBatchRepository batches,

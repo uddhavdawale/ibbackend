@@ -6,13 +6,13 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
-import java.time.LocalDate;
 
 public interface PharmacyBatchRepository extends JpaRepository<PharmacyBatch, Long> {
 
@@ -65,6 +65,18 @@ public interface PharmacyBatchRepository extends JpaRepository<PharmacyBatch, Lo
                                             @Param("expiryBefore") LocalDate expiryBefore,
                                             @Param("hasExpiryBefore") boolean hasExpiryBefore,
                                             Pageable pageable);
+
+    @EntityGraph(attributePaths = "product")
+    @Query("""
+            select b from PharmacyBatch b
+            where b.tenant.id = :tenantId and b.availableQuantity > 0 and b.saleable = true
+              and b.expiryDate is not null
+              and b.expiryDate >= :today and b.expiryDate <= :expiryThrough
+            """)
+    Page<PharmacyBatch> searchExpiryReviewCandidates(@Param("tenantId") Long tenantId,
+                                                     @Param("today") LocalDate today,
+                                                     @Param("expiryThrough") LocalDate expiryThrough,
+                                                     Pageable pageable);
 
     List<PharmacyBatch> findByTenantIdAndProductIdOrderById(Long tenantId, Long productId);
     boolean existsByTenantIdAndProductId(Long tenantId, Long productId);
