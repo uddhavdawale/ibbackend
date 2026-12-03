@@ -6,13 +6,18 @@ import org.ib.ibbackend.entity.Tenant;
 import org.ib.ibbackend.entity.User;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchAllocation;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchVerificationRequest;
+import org.ib.ibbackend.pharmacy.dto.PharmacyCustomerReturnReleaseRequest;
+import org.ib.ibbackend.pharmacy.dto.PharmacyStocktakeRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyStockReceiptRequest;
 import org.ib.ibbackend.pharmacy.entity.PharmacyBatch;
 import org.ib.ibbackend.pharmacy.entity.PharmacyBatchMovement;
+import org.ib.ibbackend.pharmacy.entity.PharmacyStocktake;
+import org.ib.ibbackend.pharmacy.entity.PharmacyStocktakeItem;
 import org.ib.ibbackend.pharmacy.entity.StoreType;
 import org.ib.ibbackend.filter.TenantContext;
 import org.ib.ibbackend.pharmacy.repository.PharmacyBatchMovementRepository;
 import org.ib.ibbackend.pharmacy.repository.PharmacyBatchRepository;
+import org.ib.ibbackend.pharmacy.repository.PharmacyStocktakeRepository;
 import org.ib.ibbackend.repository.InventoryMovementRepository;
 import org.ib.ibbackend.repository.ProductRepository;
 import org.ib.ibbackend.repository.TenantRepository;
@@ -47,19 +52,22 @@ public class PharmacyInventoryService {
     private final TenantRepository tenantRepository;
     private final InventoryMovementRepository inventoryMovementRepository;
     private final UserRepository userRepository;
+    private final PharmacyStocktakeRepository stocktakeRepository;
 
     public PharmacyInventoryService(PharmacyBatchRepository batchRepository,
                                     PharmacyBatchMovementRepository batchMovementRepository,
                                     ProductRepository productRepository,
                                     TenantRepository tenantRepository,
                                     InventoryMovementRepository inventoryMovementRepository,
-                                    UserRepository userRepository) {
+                                    UserRepository userRepository,
+                                    PharmacyStocktakeRepository stocktakeRepository) {
         this.batchRepository = batchRepository;
         this.batchMovementRepository = batchMovementRepository;
         this.productRepository = productRepository;
         this.tenantRepository = tenantRepository;
         this.inventoryMovementRepository = inventoryMovementRepository;
         this.userRepository = userRepository;
+        this.stocktakeRepository = stocktakeRepository;
     }
 
     @Transactional
@@ -251,6 +259,261 @@ public class PharmacyInventoryService {
                         tenantId, productId, productId != null, fromTime, fromTime != null,
                         toTime, toTime != null, pageable)
                 .map(this::toMovementView);
+    }
+
+    @Transactional
+    public Map<String, Object> createStocktake(PharmacyStocktakeRequest request, String idempotencyKey) {
+        Long tenantId = requirePharmacyTenant();
+        User user = requireInventoryWriter(tenantId);
+        tenantRepository.findByIdForInventoryRead(tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied"));
+        String normalizedKey = normalizeIdempotencyKey(idempotencyKey);
+        String requestHash = hashStocktakeRequest(request);
+        var existing = stocktakeRepository.findByTenantIdAndIdempotencyKey(tenantId, normalizedKey);
+        if (existing.isPresent()) {
+            if (!requestHash.equals(existing.get().getRequestHash())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Idempotency-Key was already used for a different stocktake");
+            }
+            return stocktakeView(existing.get(), true);
+        }
+
+        Set<Long> batchIds = new HashSet<>();
+        Map<Long, PharmacyBatch> references = new HashMap<>();
+        for (PharmacyStocktakeRequest.Item line : request.items()) {
+            if (!batchIds.add(line.batchId())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "A batch can only appear once in a stocktake");
+            }
+            PharmacyBatch reference = batchRepository.findByIdAndTenantId(line.batchId(), tenantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Batch not found: " + line.batchId()));
+            references.put(line.batchId(), reference);
+        }
+
+        List<Long> productIds = references.values().stream()
+                .map(batch -> batch.getProduct().getId()).distinct().sorted().toList();
+        Map<Long, Product> products = new LinkedHashMap<>();
+        for (Long productId : productIds) {
+            Product product = productRepository.findByIdAndTenantIdForUpdate(productId, tenantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+            products.put(productId, product);
+        }
+
+        List<Long> orderedBatchIds = batchIds.stream().sorted().toList();
+        Map<Long, PharmacyBatch> lockedBatches = new LinkedHashMap<>();
+        for (Long batchId : orderedBatchIds) {
+            PharmacyBatch batch = batchRepository.findByIdAndTenantIdForUpdate(batchId, tenantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found"));
+            lockedBatches.put(batchId, batch);
+        }
+
+        Map<Long, Long> productDeltas = new HashMap<>();
+        for (PharmacyStocktakeRequest.Item line : request.items()) {
+            PharmacyBatch batch = lockedBatches.get(line.batchId());
+            Product product = products.get(batch.getProduct().getId());
+            int current = batch.getAvailableQuantity() == null ? 0 : batch.getAvailableQuantity();
+            if (!Objects.equals(line.expectedQuantity(), current)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Batch quantity changed since the count was started: " + batch.getBatchNumber());
+            }
+            int aggregate = product.getQuantity() == null ? 0 : product.getQuantity();
+            if (batchRepository.sumQuantityByTenantAndProduct(tenantId, product.getId()) != aggregate) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Product and batch quantities are inconsistent");
+            }
+            productDeltas.merge(product.getId(), (long) line.countedQuantity() - current, Long::sum);
+        }
+
+        for (Map.Entry<Long, Long> entry : productDeltas.entrySet()) {
+            Product product = products.get(entry.getKey());
+            int current = product.getQuantity() == null ? 0 : product.getQuantity();
+            long after = current + entry.getValue();
+            if (after < 0 || after > Integer.MAX_VALUE) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Stocktake quantity is outside supported limits");
+            }
+        }
+
+        PharmacyStocktake stocktake = new PharmacyStocktake();
+        stocktake.setTenant(tenantRepository.getReferenceById(tenantId));
+        stocktake.setReason(request.reason().trim());
+        stocktake.setIdempotencyKey(normalizedKey);
+        stocktake.setRequestHash(requestHash);
+        stocktake.setCreatedBy(user);
+        stocktake = stocktakeRepository.saveAndFlush(stocktake);
+
+        for (PharmacyStocktakeRequest.Item line : request.items()) {
+            PharmacyBatch batch = lockedBatches.get(line.batchId());
+            Product product = products.get(batch.getProduct().getId());
+            int before = batch.getAvailableQuantity() == null ? 0 : batch.getAvailableQuantity();
+            int delta = line.countedQuantity() - before;
+            PharmacyStocktakeItem item = new PharmacyStocktakeItem();
+            item.setBatch(batch);
+            item.setBeforeQuantity(before);
+            item.setCountedQuantity(line.countedQuantity());
+            item.setDeltaQuantity(delta);
+            stocktake.addItem(item);
+            batch.setAvailableQuantity(line.countedQuantity());
+            batchRepository.save(batch);
+            if (delta != 0) {
+                recordBatchMovement(tenantId, product, batch, user, "STOCKTAKE_ADJUSTMENT", delta,
+                        before, line.countedQuantity(), "PHARMACY_STOCKTAKE",
+                        String.valueOf(stocktake.getId()), request.reason().trim());
+            }
+        }
+        for (Map.Entry<Long, Long> entry : productDeltas.entrySet()) {
+            long productDelta = entry.getValue();
+            if (productDelta == 0) continue;
+            int delta = Math.toIntExact(productDelta);
+            Product product = products.get(entry.getKey());
+            int before = product.getQuantity() == null ? 0 : product.getQuantity();
+            product.setQuantity(Math.toIntExact(before + productDelta));
+            productRepository.save(product);
+            recordInventoryMovement(product, user, InventoryMovement.MovementType.ADJUSTMENT,
+                    delta, before, product.getQuantity(), "PHARMACY_STOCKTAKE",
+                    String.valueOf(stocktake.getId()), request.reason().trim());
+        }
+        return stocktakeView(stocktake, false);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Map<String, Object>> listStocktakes(int page, int size) {
+        Long tenantId = requirePharmacyTenant();
+        Pageable pageable = PageRequest.of(Math.max(page, 0), safePageSize(size),
+                Sort.by("createdAt").descending());
+        return stocktakeRepository.findByTenantId(tenantId, pageable)
+                .map(stocktake -> stocktakeView(stocktake, false));
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> getStocktake(Long stocktakeId) {
+        Long tenantId = requirePharmacyTenant();
+        PharmacyStocktake stocktake = stocktakeRepository.findByIdAndTenantId(stocktakeId, tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Stocktake not found"));
+        return stocktakeView(stocktake, false);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Map<String, Object>> listHeldCustomerReturns(int page, int size) {
+        Long tenantId = requirePharmacyTenant();
+        Pageable pageable = PageRequest.of(Math.max(page, 0), safePageSize(size),
+                Sort.by("createdAt").descending());
+        return batchMovementRepository.searchHeldCustomerReturnBatches(tenantId, pageable)
+                .map(movement -> {
+                    Map<String, Object> item = toMovementView(movement);
+                    item.put("availableQuantity", movement.getBatch().getAvailableQuantity());
+                    item.put("saleable", movement.getBatch().isSaleable());
+                    item.put("legacyBatch", movement.getBatch().isLegacyBatch());
+                    return item;
+                });
+    }
+
+    @Transactional
+    public Map<String, Object> releaseCustomerReturnBatch(Long sourceBatchId,
+                                                           PharmacyCustomerReturnReleaseRequest request,
+                                                           String idempotencyKey) {
+        Long tenantId = requirePharmacyTenant();
+        User user = requireInventoryWriter(tenantId);
+        tenantRepository.findByIdForInventoryRead(tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied"));
+        String normalizedKey = normalizeIdempotencyKey(idempotencyKey);
+        String requestHash = hashCustomerReturnReleaseRequest(sourceBatchId, request);
+        PharmacyBatch reference = batchRepository.findByIdAndTenantId(sourceBatchId, tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found"));
+        Product product = productRepository.findByIdAndTenantIdForUpdate(
+                        reference.getProduct().getId(), tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        PharmacyBatch source = batchRepository.findByIdAndTenantIdForUpdate(sourceBatchId, tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found"));
+
+        var existing = batchMovementRepository.findByTenantIdAndIdempotencyKey(tenantId, normalizedKey);
+        if (existing.isPresent()) {
+            PharmacyBatchMovement release = existing.get();
+            if (!"CUSTOMER_RETURN_RELEASE_OUT".equals(release.getMovementType())
+                    || !"CUSTOMER_RETURN_RELEASE".equals(release.getReferenceType())
+                    || !requestHash.equals(release.getRequestHash())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Idempotency-Key was already used for a different stock operation");
+            }
+            Long targetId;
+            try {
+                targetId = Long.valueOf(release.getReferenceId());
+            } catch (NumberFormatException ex) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Stored return release record is invalid");
+            }
+            PharmacyBatch target = batchRepository.findByIdAndTenantId(targetId, tenantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
+                            "Stored return release batch no longer exists"));
+            return returnReleaseView(source, target, -release.getDeltaQuantity(), true);
+        }
+
+        if (!batchMovementRepository.existsCustomerReturnMovementForBatch(tenantId, sourceBatchId)
+                || !source.isLegacyBatch() || source.isSaleable()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Only held batches created by a customer return can be inspected and released");
+        }
+        if (request.expiryDate().isBefore(LocalDate.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Expired stock cannot be released for sale");
+        }
+        int sourceBefore = source.getAvailableQuantity() == null ? 0 : source.getAvailableQuantity();
+        if (request.quantity() > sourceBefore) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Inspected quantity exceeds the held return quantity");
+        }
+        int productBefore = product.getQuantity() == null ? 0 : product.getQuantity();
+        if (batchRepository.sumQuantityByTenantAndProduct(tenantId, product.getId()) != productBefore) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Product and batch quantities are inconsistent");
+        }
+
+        String batchNumber = request.batchNumber().trim();
+        Optional<PharmacyBatch> targetMatch = batchRepository.findByTenantIdAndProductIdAndBatchNumber(
+                tenantId, product.getId(), batchNumber);
+        PharmacyBatch target;
+        int targetBefore;
+        if (targetMatch.isPresent()) {
+            if (targetMatch.get().getId().equals(source.getId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "A held return batch cannot be released back into itself");
+            }
+            target = batchRepository.findByIdAndTenantIdForUpdate(targetMatch.get().getId(), tenantId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found"));
+            if (!target.isSaleable() || target.isLegacyBatch()
+                    || !Objects.equals(target.getExpiryDate(), request.expiryDate())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "The verified batch already exists with different expiry or status");
+            }
+            targetBefore = target.getAvailableQuantity() == null ? 0 : target.getAvailableQuantity();
+            if ((long) targetBefore + request.quantity() > Integer.MAX_VALUE) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Batch quantity is outside supported limits");
+            }
+        } else {
+            target = new PharmacyBatch();
+            target.setTenant(product.getTenant());
+            target.setProduct(product);
+            target.setBatchNumber(batchNumber);
+            target.setExpiryDate(request.expiryDate());
+            target.setPurchasePrice(source.getPurchasePrice());
+            target.setSupplierReference("Customer return inspection");
+            target.setSaleable(true);
+            target.setLegacyBatch(false);
+            targetBefore = 0;
+        }
+        int sourceAfter = sourceBefore - request.quantity();
+        source.setAvailableQuantity(sourceAfter);
+        target.setAvailableQuantity(targetBefore + request.quantity());
+        if (sourceAfter == 0) source.setLegacyBatch(false);
+        batchRepository.save(source);
+        target = batchRepository.save(target);
+        recordBatchMovement(tenantId, product, source, user, "CUSTOMER_RETURN_RELEASE_OUT",
+                -request.quantity(), sourceBefore, sourceAfter, "CUSTOMER_RETURN_RELEASE",
+                String.valueOf(target.getId()), request.inspectionNote().trim(), normalizedKey, requestHash);
+        recordBatchMovement(tenantId, product, target, user, "CUSTOMER_RETURN_RELEASE_IN",
+                request.quantity(), targetBefore, target.getAvailableQuantity(), "CUSTOMER_RETURN_RELEASE",
+                String.valueOf(sourceBatchId), request.inspectionNote().trim());
+        return returnReleaseView(source, target, request.quantity(), false);
     }
 
     @Transactional(readOnly = true)
@@ -587,6 +850,47 @@ public class PharmacyInventoryService {
         }
     }
 
+    private String normalizeIdempotencyKey(String idempotencyKey) {
+        String normalizedKey = idempotencyKey == null ? "" : idempotencyKey.trim();
+        if (normalizedKey.isEmpty() || normalizedKey.length() > 120) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Idempotency-Key header is required and must be at most 120 characters");
+        }
+        return normalizedKey;
+    }
+
+    private String hashStocktakeRequest(PharmacyStocktakeRequest request) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateDigest(digest, request.reason().trim());
+            request.items().stream()
+                    .sorted(Comparator.comparing(PharmacyStocktakeRequest.Item::batchId))
+                    .forEach(item -> {
+                        updateDigest(digest, String.valueOf(item.batchId()));
+                        updateDigest(digest, String.valueOf(item.expectedQuantity()));
+                        updateDigest(digest, String.valueOf(item.countedQuantity()));
+                    });
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is not available", ex);
+        }
+    }
+
+    private String hashCustomerReturnReleaseRequest(Long sourceBatchId,
+                                                     PharmacyCustomerReturnReleaseRequest request) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateDigest(digest, String.valueOf(sourceBatchId));
+            updateDigest(digest, request.batchNumber().trim());
+            updateDigest(digest, request.expiryDate().toString());
+            updateDigest(digest, String.valueOf(request.quantity()));
+            updateDigest(digest, request.inspectionNote().trim());
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is not available", ex);
+        }
+    }
+
     private void updateDigest(MessageDigest digest, String value) {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         digest.update((byte) (bytes.length >>> 24));
@@ -678,6 +982,47 @@ public class PharmacyInventoryService {
         item.put("note", movement.getNote());
         item.put("createdAt", movement.getCreatedAt());
         return item;
+    }
+
+    private Map<String, Object> stocktakeView(PharmacyStocktake stocktake, boolean replayed) {
+        List<Map<String, Object>> items = stocktake.getItems().stream().map(line -> {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("batchId", line.getBatch().getId());
+            item.put("productId", line.getBatch().getProduct().getId());
+            item.put("productName", line.getBatch().getProduct().getName());
+            item.put("batchNumber", line.getBatch().getBatchNumber());
+            item.put("beforeQuantity", line.getBeforeQuantity());
+            item.put("countedQuantity", line.getCountedQuantity());
+            item.put("deltaQuantity", line.getDeltaQuantity());
+            return item;
+        }).toList();
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("id", stocktake.getId());
+        result.put("reason", stocktake.getReason());
+        result.put("createdAt", stocktake.getCreatedAt());
+        result.put("idempotentReplay", replayed);
+        result.put("items", items);
+        return result;
+    }
+
+    private Map<String, Object> returnReleaseView(PharmacyBatch source, PharmacyBatch target,
+                                                   int quantity, boolean replayed) {
+        return Map.of(
+                "success", true,
+                "sourceBatchId", source.getId(),
+                "sourceRemainingQuantity", source.getAvailableQuantity(),
+                "releasedBatchId", target.getId(),
+                "productId", target.getProduct().getId(),
+                "batchNumber", target.getBatchNumber(),
+                "expiryDate", target.getExpiryDate(),
+                "releasedQuantity", quantity,
+                "availableQuantity", target.getAvailableQuantity(),
+                "idempotentReplay", replayed
+        );
+    }
+
+    private int safePageSize(int size) {
+        return size <= 0 ? 50 : Math.min(size, MAX_PAGE_SIZE);
     }
 
     private Long requirePharmacyTenant() {

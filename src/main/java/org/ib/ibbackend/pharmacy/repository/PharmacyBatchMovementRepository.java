@@ -17,6 +17,33 @@ public interface PharmacyBatchMovementRepository extends JpaRepository<PharmacyB
 
     @Query("""
             select m from PharmacyBatchMovement m
+            where m.tenant.id = :tenantId
+              and m.movementType = 'RETURN' and m.referenceType = 'RETURN_ORDER'
+              and m.batch.legacyBatch = true and m.batch.saleable = false
+              and m.batch.availableQuantity > 0
+            """)
+    Page<PharmacyBatchMovement> searchHeldCustomerReturnBatches(
+            @Param("tenantId") Long tenantId, Pageable pageable);
+
+    @Query("""
+            select count(m) > 0 from PharmacyBatchMovement m
+            where m.tenant.id = :tenantId and m.batch.id = :batchId
+              and m.movementType = 'RETURN' and m.referenceType = 'RETURN_ORDER'
+            """)
+    boolean existsCustomerReturnMovementForBatch(@Param("tenantId") Long tenantId,
+                                                  @Param("batchId") Long batchId);
+
+    @Query("""
+            select m from PharmacyBatchMovement m
+            where m.tenant.id = :tenantId and m.batch.id = :batchId
+              and m.movementType = 'CUSTOMER_RETURN_RELEASE_OUT'
+            order by m.id
+            """)
+    List<PharmacyBatchMovement> findCustomerReturnReleasesForBatch(@Param("tenantId") Long tenantId,
+                                                                    @Param("batchId") Long batchId);
+
+    @Query("""
+            select m from PharmacyBatchMovement m
             where m.tenant.id = :tenantId and m.referenceType = :referenceType
               and m.referenceId = :referenceId and m.movementType = 'SALE'
             order by m.id

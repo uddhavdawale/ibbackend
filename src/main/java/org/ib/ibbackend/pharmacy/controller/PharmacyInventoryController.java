@@ -3,6 +3,8 @@ package org.ib.ibbackend.pharmacy.controller;
 import jakarta.validation.Valid;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchWriteOffRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchVerificationRequest;
+import org.ib.ibbackend.pharmacy.dto.PharmacyCustomerReturnReleaseRequest;
+import org.ib.ibbackend.pharmacy.dto.PharmacyStocktakeRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyStockReceiptRequest;
 import org.ib.ibbackend.pharmacy.service.PharmacyInventoryService;
 import org.springframework.data.domain.Page;
@@ -77,6 +79,32 @@ public class PharmacyInventoryController {
         return pharmacyInventoryService.listWriteOffs(productId, from, to, page, size);
     }
 
+    @GetMapping("/stocktakes")
+    public Page<Map<String, Object>> listStocktakes(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return pharmacyInventoryService.listStocktakes(page, size);
+    }
+
+    @GetMapping("/stocktakes/{id}")
+    public Map<String, Object> getStocktake(@PathVariable Long id) {
+        return pharmacyInventoryService.getStocktake(id);
+    }
+
+    @PostMapping("/stocktakes")
+    public Map<String, Object> createStocktake(
+            @Valid @RequestBody PharmacyStocktakeRequest request,
+            @RequestHeader("Idempotency-Key") String idempotencyKey) {
+        return pharmacyInventoryService.createStocktake(request, idempotencyKey);
+    }
+
+    @GetMapping("/held-customer-returns")
+    public Page<Map<String, Object>> listHeldCustomerReturns(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return pharmacyInventoryService.listHeldCustomerReturns(page, size);
+    }
+
     @PostMapping("/batches/{id}/write-off")
     public Map<String, Object> writeOffBatch(@PathVariable Long id,
                                               @Valid @RequestBody PharmacyBatchWriteOffRequest request) {
@@ -88,5 +116,13 @@ public class PharmacyInventoryController {
                                                   @Valid @RequestBody PharmacyBatchVerificationRequest request,
                                                   @RequestHeader("Idempotency-Key") String idempotencyKey) {
         return pharmacyInventoryService.verifyLegacyBatch(id, request, idempotencyKey);
+    }
+
+    @PostMapping("/batches/{id}/release-customer-return")
+    public Map<String, Object> releaseCustomerReturnBatch(
+            @PathVariable Long id,
+            @Valid @RequestBody PharmacyCustomerReturnReleaseRequest request,
+            @RequestHeader("Idempotency-Key") String idempotencyKey) {
+        return pharmacyInventoryService.releaseCustomerReturnBatch(id, request, idempotencyKey);
     }
 }

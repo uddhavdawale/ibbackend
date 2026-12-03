@@ -6,6 +6,8 @@ import org.ib.ibbackend.entity.Tenant;
 import org.ib.ibbackend.entity.User;
 import org.ib.ibbackend.pharmacy.dto.PharmacyStockReceiptRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchVerificationRequest;
+import org.ib.ibbackend.pharmacy.dto.PharmacyCustomerReturnReleaseRequest;
+import org.ib.ibbackend.pharmacy.dto.PharmacyStocktakeRequest;
 import org.ib.ibbackend.pharmacy.entity.PharmacyBatch;
 import org.ib.ibbackend.pharmacy.entity.PharmacyBatchMovement;
 import org.ib.ibbackend.pharmacy.entity.StoreType;
@@ -88,7 +90,8 @@ class PharmacyInventoryServiceTest {
         InventoryMovementRepository movements = mock(InventoryMovementRepository.class);
         UserRepository users = mock(UserRepository.class);
         PharmacyInventoryService service = new PharmacyInventoryService(
-                batches, batchMovements, products, tenants, movements, users);
+                batches, batchMovements, products, tenants, movements, users,
+                mock(PharmacyStocktakeRepository.class));
 
         Tenant tenant = new Tenant();
         tenant.setId(7);
@@ -150,7 +153,7 @@ class PharmacyInventoryServiceTest {
         UserRepository users = mock(UserRepository.class);
         PharmacyInventoryService service = new PharmacyInventoryService(
                 batches, batchMovements, products, tenants,
-                mock(InventoryMovementRepository.class), users);
+                mock(InventoryMovementRepository.class), users, mock(PharmacyStocktakeRepository.class));
         Tenant tenant = new Tenant();
         tenant.setId(7);
         tenant.setStoreType(StoreType.PHARMACY);
@@ -203,7 +206,7 @@ class PharmacyInventoryServiceTest {
         UserRepository users = mock(UserRepository.class);
         PharmacyInventoryService service = new PharmacyInventoryService(
                 batches, batchMovements, mock(ProductRepository.class), tenants,
-                mock(InventoryMovementRepository.class), users);
+                mock(InventoryMovementRepository.class), users, mock(PharmacyStocktakeRepository.class));
         Tenant tenant = new Tenant();
         tenant.setId(7);
         tenant.setStoreType(StoreType.PHARMACY);
@@ -242,12 +245,182 @@ class PharmacyInventoryServiceTest {
         assertEquals("Damaged packaging", result.getContent().get(0).get("note"));
     }
 
+    @Test
+    void reconcilesBatchAndProductQuantitiesWithAuditedMovements() {
+        PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
+        PharmacyBatchMovementRepository batchMovements = mock(PharmacyBatchMovementRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        PharmacyStocktakeRepository stocktakes = mock(PharmacyStocktakeRepository.class);
+        InventoryMovementRepository movements = mock(InventoryMovementRepository.class);
+        PharmacyInventoryService service = new PharmacyInventoryService(
+                batches, batchMovements, products, tenants, movements, users, stocktakes);
+
+        Tenant tenant = pharmacyTenant();
+        User owner = owner(tenant);
+        Product product = product(10);
+        PharmacyBatch batch = batch(product, 10);
+        batch.setId(21L);
+        batch.setBatchNumber("COUNT-21");
+        when(tenants.findById(7L)).thenReturn(Optional.of(tenant));
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(tenants.getReferenceById(7L)).thenReturn(tenant);
+        when(users.findByEmail("owner@example.com")).thenReturn(Optional.of(owner));
+        when(stocktakes.findByTenantIdAndIdempotencyKey(7L, "count-1")).thenReturn(Optional.empty());
+        when(stocktakes.saveAndFlush(any())).thenAnswer(invocation -> {
+            var stocktake = invocation.getArgument(0, org.ib.ibbackend.pharmacy.entity.PharmacyStocktake.class);
+            stocktake.setId(91L);
+            return stocktake;
+        });
+        when(products.findByIdAndTenantIdForUpdate(1L, 7L)).thenReturn(Optional.of(product));
+        when(products.save(product)).thenReturn(product);
+        when(batches.findByIdAndTenantId(21L, 7L)).thenReturn(Optional.of(batch));
+        when(batches.findByIdAndTenantIdForUpdate(21L, 7L)).thenReturn(Optional.of(batch));
+        when(batches.sumQuantityByTenantAndProduct(7L, 1L)).thenReturn(10L);
+        when(batches.save(batch)).thenReturn(batch);
+        TenantContext.setCurrentTenant(7L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+
+        Map<String, Object> response = service.createStocktake(new PharmacyStocktakeRequest(
+                "Closing count", List.of(new PharmacyStocktakeRequest.Item(21L, 10, 8))), "count-1");
+
+        assertEquals(8, product.getQuantity());
+        assertEquals(8, batch.getAvailableQuantity());
+        assertEquals(-2, ((Map<?, ?>) ((List<?>) response.get("items")).get(0)).get("deltaQuantity"));
+        verify(batchMovements).save(argThat(movement ->
+                movement.getDeltaQuantity() == -2
+                        && "PHARMACY_STOCKTAKE".equals(movement.getReferenceType())));
+        verify(movements).save(argThat(movement ->
+                movement.getDeltaQty() == -2
+                        && movement.getMovementType() == InventoryMovement.MovementType.ADJUSTMENT));
+    }
+
+    @Test
+    void rejectsStocktakeWhenExpectedQuantityIsStale() {
+        PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
+        PharmacyBatchMovementRepository batchMovements = mock(PharmacyBatchMovementRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        PharmacyStocktakeRepository stocktakes = mock(PharmacyStocktakeRepository.class);
+        PharmacyInventoryService service = new PharmacyInventoryService(
+                batches, batchMovements, products, tenants, mock(InventoryMovementRepository.class), users, stocktakes);
+
+        Tenant tenant = pharmacyTenant();
+        Product product = product(9);
+        PharmacyBatch batch = batch(product, 9);
+        batch.setId(21L);
+        when(tenants.findById(7L)).thenReturn(Optional.of(tenant));
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(tenants.getReferenceById(7L)).thenReturn(tenant);
+        when(users.findByEmail("owner@example.com")).thenReturn(Optional.of(owner(tenant)));
+        when(stocktakes.findByTenantIdAndIdempotencyKey(7L, "stale-count")).thenReturn(Optional.empty());
+        when(products.findByIdAndTenantIdForUpdate(1L, 7L)).thenReturn(Optional.of(product));
+        when(batches.findByIdAndTenantId(21L, 7L)).thenReturn(Optional.of(batch));
+        when(batches.findByIdAndTenantIdForUpdate(21L, 7L)).thenReturn(Optional.of(batch));
+        TenantContext.setCurrentTenant(7L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+
+        assertThrows(ResponseStatusException.class, () -> service.createStocktake(new PharmacyStocktakeRequest(
+                "Closing count", List.of(new PharmacyStocktakeRequest.Item(21L, 10, 8))), "stale-count"));
+
+        verify(stocktakes, never()).saveAndFlush(any());
+        verify(batches, never()).save(any());
+    }
+
+    @Test
+    void releasesInspectedCustomerReturnOnceAndLeavesProductTotalUnchanged() {
+        PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
+        PharmacyBatchMovementRepository batchMovements = mock(PharmacyBatchMovementRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        PharmacyInventoryService service = new PharmacyInventoryService(
+                batches, batchMovements, products, tenants, mock(InventoryMovementRepository.class), users,
+                mock(PharmacyStocktakeRepository.class));
+
+        Tenant tenant = pharmacyTenant();
+        Product product = product(10);
+        PharmacyBatch source = batch(product, 3);
+        source.setId(11L);
+        source.setBatchNumber("ADJ-return");
+        source.setLegacyBatch(true);
+        source.setSaleable(false);
+        PharmacyBatch target = batch(product, 0);
+        target.setId(31L);
+        target.setBatchNumber("LOT-NEW");
+        target.setExpiryDate(LocalDate.now().plusDays(100));
+        AtomicReference<PharmacyBatch> savedTarget = new AtomicReference<>();
+        AtomicReference<PharmacyBatchMovement> releaseOut = new AtomicReference<>();
+        when(tenants.findById(7L)).thenReturn(Optional.of(tenant));
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail("owner@example.com")).thenReturn(Optional.of(owner(tenant)));
+        when(products.findByIdAndTenantIdForUpdate(1L, 7L)).thenReturn(Optional.of(product));
+        when(batches.findByIdAndTenantId(11L, 7L)).thenReturn(Optional.of(source));
+        when(batches.findByIdAndTenantIdForUpdate(11L, 7L)).thenReturn(Optional.of(source));
+        when(batches.findByTenantIdAndProductIdAndBatchNumber(7L, 1L, "LOT-NEW"))
+                .thenReturn(Optional.empty());
+        when(batches.findByIdAndTenantId(31L, 7L))
+                .thenAnswer(invocation -> Optional.ofNullable(savedTarget.get()).or(() -> Optional.of(target)));
+        when(batches.save(any(PharmacyBatch.class))).thenAnswer(invocation -> {
+            PharmacyBatch saved = invocation.getArgument(0);
+            if (saved.getId() == null) saved.setId(31L);
+            if (saved.getId().equals(31L)) savedTarget.set(saved);
+            return saved;
+        });
+        when(batches.sumQuantityByTenantAndProduct(7L, 1L)).thenReturn(10L);
+        when(batchMovements.findByTenantIdAndIdempotencyKey(7L, "release-1"))
+                .thenAnswer(invocation -> Optional.ofNullable(releaseOut.get()));
+        when(batchMovements.existsCustomerReturnMovementForBatch(7L, 11L)).thenReturn(true);
+        when(batchMovements.save(any(PharmacyBatchMovement.class))).thenAnswer(invocation -> {
+            PharmacyBatchMovement saved = invocation.getArgument(0);
+            if ("CUSTOMER_RETURN_RELEASE_OUT".equals(saved.getMovementType())) {
+                releaseOut.set(saved);
+            }
+            return saved;
+        });
+        TenantContext.setCurrentTenant(7L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+        PharmacyCustomerReturnReleaseRequest request = new PharmacyCustomerReturnReleaseRequest(
+                "LOT-NEW", LocalDate.now().plusDays(100), 2, "Packaging intact; checked by pharmacist");
+
+        Map<String, Object> first = service.releaseCustomerReturnBatch(11L, request, "release-1");
+        Map<String, Object> replay = service.releaseCustomerReturnBatch(11L, request, "release-1");
+
+        assertEquals(1, source.getAvailableQuantity());
+        assertEquals(2, savedTarget.get().getAvailableQuantity());
+        assertEquals(10, product.getQuantity());
+        assertEquals(false, first.get("idempotentReplay"));
+        assertEquals(true, replay.get("idempotentReplay"));
+        verify(batchMovements, times(2)).save(any(PharmacyBatchMovement.class));
+        verify(products, never()).save(any());
+    }
+
+    private Tenant pharmacyTenant() {
+        Tenant tenant = new Tenant();
+        tenant.setId(7);
+        tenant.setStoreType(StoreType.PHARMACY);
+        return tenant;
+    }
+
+    private User owner(Tenant tenant) {
+        User owner = new User();
+        owner.setEmail("owner@example.com");
+        owner.setRole("store_admin");
+        owner.setTenant(tenant);
+        return owner;
+    }
+
     private PharmacyInventoryService service(PharmacyBatchRepository batches,
                                                PharmacyBatchMovementRepository batchMovements,
                                                ProductRepository products) {
         return new PharmacyInventoryService(batches, batchMovements, products,
                 mock(TenantRepository.class), mock(InventoryMovementRepository.class),
-                mock(UserRepository.class));
+                mock(UserRepository.class), mock(PharmacyStocktakeRepository.class));
     }
 
     private Product product(int quantity) {
