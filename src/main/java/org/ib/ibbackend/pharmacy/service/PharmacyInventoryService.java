@@ -7,6 +7,7 @@ import org.ib.ibbackend.entity.User;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchAllocation;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchVerificationRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyCustomerReturnReleaseRequest;
+import org.ib.ibbackend.pharmacy.dto.PharmacyExpiredBatchDisposalRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyStocktakeRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyStockReceiptRequest;
 import org.ib.ibbackend.pharmacy.entity.PharmacyBatch;
@@ -256,6 +257,23 @@ public class PharmacyInventoryService {
         Instant toTime = to == null ? null : to.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant();
         Pageable pageable = PageRequest.of(Math.max(page, 0), safeSize, Sort.by("createdAt").descending());
         return batchMovementRepository.searchTenantWriteOffs(
+                        tenantId, productId, productId != null, fromTime, fromTime != null,
+                        toTime, toTime != null, pageable)
+                .map(this::toMovementView);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Map<String, Object>> listExpiredDisposals(Long productId, LocalDate from, LocalDate to,
+                                                           int page, int size) {
+        Long tenantId = requirePharmacyTenant();
+        if (from != null && to != null && from.isAfter(to)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "'from' must be on or before 'to'");
+        }
+        int safeSize = safePageSize(size);
+        Instant fromTime = from == null ? null : from.atStartOfDay(ZoneId.systemDefault()).toInstant();
+        Instant toTime = to == null ? null : to.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant();
+        Pageable pageable = PageRequest.of(Math.max(page, 0), safeSize, Sort.by("createdAt").descending());
+        return batchMovementRepository.searchTenantExpiredDisposals(
                         tenantId, productId, productId != null, fromTime, fromTime != null,
                         toTime, toTime != null, pageable)
                 .map(this::toMovementView);
@@ -584,6 +602,78 @@ public class PharmacyInventoryService {
     }
 
     @Transactional
+    public Map<String, Object> disposeExpiredBatch(Long batchId,
+                                                   PharmacyExpiredBatchDisposalRequest request,
+                                                   String idempotencyKey) {
+        Long tenantId = requirePharmacyTenant();
+        User user = requireInventoryWriter(tenantId);
+        tenantRepository.findByIdForInventoryRead(tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied"));
+        String normalizedKey = normalizeIdempotencyKey(idempotencyKey);
+        String requestHash = hashExpiredDisposalRequest(batchId, request);
+        PharmacyBatch reference = batchRepository.findByIdAndTenantId(batchId, tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found"));
+        Product product = productRepository.findByIdAndTenantIdForUpdate(
+                        reference.getProduct().getId(), tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        PharmacyBatch batch = batchRepository.findByIdAndTenantIdForUpdate(batchId, tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found"));
+
+        var existing = batchMovementRepository.findByTenantIdAndIdempotencyKey(tenantId, normalizedKey);
+        if (existing.isPresent()) {
+            PharmacyBatchMovement disposal = existing.get();
+            if (!"WRITE_OFF".equals(disposal.getMovementType())
+                    || !"EXPIRED_BATCH_DISPOSAL".equals(disposal.getReferenceType())
+                    || !batchId.equals(disposal.getBatch().getId())
+                    || !requestHash.equals(disposal.getRequestHash())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Idempotency-Key was already used for a different stock operation");
+            }
+            return expiredDisposalView(batch, product, request, disposal.getAfterQuantity(), true);
+        }
+
+        LocalDate expiryDate = batch.getExpiryDate();
+        if (expiryDate == null || !expiryDate.isBefore(LocalDate.now())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Only batches with an expiry date before today can use expired-stock disposal");
+        }
+        int batchBefore = batch.getAvailableQuantity() == null ? 0 : batch.getAvailableQuantity();
+        if (request.quantity() > batchBefore) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Disposal quantity exceeds the batch quantity");
+        }
+        int productBefore = product.getQuantity() == null ? 0 : product.getQuantity();
+        if (batchRepository.sumQuantityByTenantAndProduct(tenantId, product.getId()) != productBefore) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Product and batch quantities are inconsistent");
+        }
+        if (request.quantity() > productBefore) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Product and batch quantities are inconsistent");
+        }
+
+        int batchAfter = batchBefore - request.quantity();
+        int productAfter = productBefore - request.quantity();
+        String disposalMethod = request.disposalMethod().trim();
+        String reason = request.reason().trim();
+        String disposalReference = trimToNull(request.disposalReference());
+        String referenceId = disposalReference == null ? String.valueOf(batchId) : disposalReference;
+        String note = "Method: " + disposalMethod + "; Reason: " + reason;
+        batch.setAvailableQuantity(batchAfter);
+        batch.setSaleable(false);
+        product.setQuantity(productAfter);
+        batchRepository.save(batch);
+        productRepository.save(product);
+        recordBatchMovement(tenantId, product, batch, user, "WRITE_OFF", -request.quantity(),
+                batchBefore, batchAfter, "EXPIRED_BATCH_DISPOSAL", referenceId, note,
+                normalizedKey, requestHash);
+        recordInventoryMovement(product, user, InventoryMovement.MovementType.WRITE_OFF,
+                -request.quantity(), productBefore, productAfter, "EXPIRED_BATCH_DISPOSAL",
+                referenceId, note);
+        return expiredDisposalView(batch, product, request, batchAfter, false);
+    }
+
+    @Transactional
     public Map<String, Object> verifyLegacyBatch(Long batchId,
                                                   PharmacyBatchVerificationRequest request,
                                                   String idempotencyKey) {
@@ -891,6 +981,21 @@ public class PharmacyInventoryService {
         }
     }
 
+    private String hashExpiredDisposalRequest(Long batchId, PharmacyExpiredBatchDisposalRequest request) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            updateDigest(digest, String.valueOf(batchId));
+            updateDigest(digest, String.valueOf(request.quantity()));
+            updateDigest(digest, request.disposalMethod().trim());
+            updateDigest(digest, request.reason().trim());
+            String reference = trimToNull(request.disposalReference());
+            updateDigest(digest, reference == null ? "" : reference);
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 is not available", ex);
+        }
+    }
+
     private void updateDigest(MessageDigest digest, String value) {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
         digest.update((byte) (bytes.length >>> 24));
@@ -1019,6 +1124,24 @@ public class PharmacyInventoryService {
                 "availableQuantity", target.getAvailableQuantity(),
                 "idempotentReplay", replayed
         );
+    }
+
+    private Map<String, Object> expiredDisposalView(PharmacyBatch batch, Product product,
+                                                     PharmacyExpiredBatchDisposalRequest request,
+                                                     int remainingBatchQuantity, boolean replayed) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("batchId", batch.getId());
+        result.put("productId", product.getId());
+        result.put("batchNumber", batch.getBatchNumber());
+        result.put("expiryDate", batch.getExpiryDate());
+        result.put("disposedQuantity", request.quantity());
+        result.put("remainingBatchQuantity", remainingBatchQuantity);
+        result.put("remainingProductQuantity", product.getQuantity());
+        result.put("disposalMethod", request.disposalMethod());
+        result.put("disposalReference", trimToNull(request.disposalReference()));
+        result.put("idempotentReplay", replayed);
+        return result;
     }
 
     private int safePageSize(int size) {

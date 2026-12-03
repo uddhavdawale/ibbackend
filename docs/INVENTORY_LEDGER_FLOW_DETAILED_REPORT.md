@@ -206,6 +206,20 @@ For `MEDICAL` and `PHARMACY` tenants:
 Effect:
 - Returned medicine cannot be sold again until a staff member records a successful physical inspection.
 
+### 5.13 Expired Batch Disposal
+Entry points:
+- `GET /api/pharmacy/inventory/expired-disposals`
+- `POST /api/pharmacy/inventory/batches/{id}/dispose-expired`
+
+For `MEDICAL` and `PHARMACY` tenants:
+- An authorized inventory manager submits a positive disposal quantity, an approved disposal method, and a reason. The batch must have an expiry date earlier than today.
+- The product and batch rows are locked, and the product aggregate is checked against the sum of its batches before mutation.
+- The batch is marked non-saleable; batch and product quantities decrease together. A batch `WRITE_OFF` movement and generic inventory `WRITE_OFF` movement are written in one transaction.
+- A tenant-scoped idempotency key and payload hash prevent a network retry from disposing the same quantity twice. The movement note and optional disposal reference retain the audit context.
+
+Effect:
+- Expired stock has a dedicated, auditable removal path. It does not record a supplier credit or replace local legal disposal procedures.
+
 ## 6. Concurrency and Integrity Notes
 
 ### 6.1 Locking

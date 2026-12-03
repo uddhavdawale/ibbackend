@@ -7,6 +7,7 @@ import org.ib.ibbackend.entity.User;
 import org.ib.ibbackend.pharmacy.dto.PharmacyStockReceiptRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchVerificationRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyCustomerReturnReleaseRequest;
+import org.ib.ibbackend.pharmacy.dto.PharmacyExpiredBatchDisposalRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyStocktakeRequest;
 import org.ib.ibbackend.pharmacy.entity.PharmacyBatch;
 import org.ib.ibbackend.pharmacy.entity.PharmacyBatchMovement;
@@ -398,6 +399,123 @@ class PharmacyInventoryServiceTest {
         assertEquals(true, replay.get("idempotentReplay"));
         verify(batchMovements, times(2)).save(any(PharmacyBatchMovement.class));
         verify(products, never()).save(any());
+    }
+
+    @Test
+    void disposesExpiredBatchWithAuditAndIdempotentReplay() {
+        PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
+        PharmacyBatchMovementRepository batchMovements = mock(PharmacyBatchMovementRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        InventoryMovementRepository movements = mock(InventoryMovementRepository.class);
+        PharmacyInventoryService service = new PharmacyInventoryService(
+                batches, batchMovements, products, tenants, movements, users,
+                mock(PharmacyStocktakeRepository.class));
+
+        Tenant tenant = pharmacyTenant();
+        Product product = product(4);
+        PharmacyBatch batch = batch(product, 4);
+        batch.setId(51L);
+        batch.setBatchNumber("EXP-51");
+        batch.setExpiryDate(LocalDate.now().minusDays(1));
+        AtomicReference<PharmacyBatchMovement> storedDisposal = new AtomicReference<>();
+        when(tenants.findById(7L)).thenReturn(Optional.of(tenant));
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail("owner@example.com")).thenReturn(Optional.of(owner(tenant)));
+        when(products.findByIdAndTenantIdForUpdate(1L, 7L)).thenReturn(Optional.of(product));
+        when(products.save(product)).thenReturn(product);
+        when(batches.findByIdAndTenantId(51L, 7L)).thenReturn(Optional.of(batch));
+        when(batches.findByIdAndTenantIdForUpdate(51L, 7L)).thenReturn(Optional.of(batch));
+        when(batches.sumQuantityByTenantAndProduct(7L, 1L)).thenReturn(4L);
+        when(batches.save(batch)).thenReturn(batch);
+        when(batchMovements.findByTenantIdAndIdempotencyKey(7L, "dispose-51"))
+                .thenAnswer(invocation -> Optional.ofNullable(storedDisposal.get()));
+        when(batchMovements.save(any(PharmacyBatchMovement.class))).thenAnswer(invocation -> {
+            PharmacyBatchMovement saved = invocation.getArgument(0);
+            storedDisposal.set(saved);
+            return saved;
+        });
+        TenantContext.setCurrentTenant(7L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+        PharmacyExpiredBatchDisposalRequest request = new PharmacyExpiredBatchDisposalRequest(
+                2, "APPROVED_DISPOSAL_PROVIDER", "Expired medicine removed from shelf", "WASTE-REF-9");
+
+        Map<String, Object> first = service.disposeExpiredBatch(51L, request, "dispose-51");
+        Map<String, Object> replay = service.disposeExpiredBatch(51L, request, "dispose-51");
+
+        assertEquals(2, batch.getAvailableQuantity());
+        assertEquals(false, batch.isSaleable());
+        assertEquals(2, product.getQuantity());
+        assertEquals(false, first.get("idempotentReplay"));
+        assertEquals(true, replay.get("idempotentReplay"));
+        assertEquals("EXPIRED_BATCH_DISPOSAL", storedDisposal.get().getReferenceType());
+        assertEquals("WASTE-REF-9", storedDisposal.get().getReferenceId());
+        verify(batchMovements, times(1)).save(any(PharmacyBatchMovement.class));
+        verify(products, times(1)).save(product);
+        verify(movements, times(1)).save(any());
+    }
+
+    @Test
+    void rejectsExpiredDisposalForAStillInDateBatch() {
+        PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
+        PharmacyBatchMovementRepository batchMovements = mock(PharmacyBatchMovementRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        PharmacyInventoryService service = new PharmacyInventoryService(
+                batches, batchMovements, products, tenants, mock(InventoryMovementRepository.class), users,
+                mock(PharmacyStocktakeRepository.class));
+
+        Tenant tenant = pharmacyTenant();
+        Product product = product(3);
+        PharmacyBatch batch = batch(product, 3);
+        batch.setId(52L);
+        batch.setExpiryDate(LocalDate.now().plusDays(1));
+        when(tenants.findById(7L)).thenReturn(Optional.of(tenant));
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail("owner@example.com")).thenReturn(Optional.of(owner(tenant)));
+        when(products.findByIdAndTenantIdForUpdate(1L, 7L)).thenReturn(Optional.of(product));
+        when(batches.findByIdAndTenantId(52L, 7L)).thenReturn(Optional.of(batch));
+        when(batches.findByIdAndTenantIdForUpdate(52L, 7L)).thenReturn(Optional.of(batch));
+        when(batchMovements.findByTenantIdAndIdempotencyKey(7L, "not-expired")).thenReturn(Optional.empty());
+        TenantContext.setCurrentTenant(7L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+
+        assertThrows(ResponseStatusException.class, () -> service.disposeExpiredBatch(52L,
+                new PharmacyExpiredBatchDisposalRequest(
+                        1, "OTHER", "Testing validation", null), "not-expired"));
+
+        verify(batches, never()).save(any());
+        verify(products, never()).save(any());
+    }
+
+    @Test
+    void deniesExpiredDisposalToCashierRole() {
+        PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        PharmacyInventoryService service = new PharmacyInventoryService(
+                batches, mock(PharmacyBatchMovementRepository.class), mock(ProductRepository.class), tenants,
+                mock(InventoryMovementRepository.class), users, mock(PharmacyStocktakeRepository.class));
+        Tenant tenant = pharmacyTenant();
+        User cashier = owner(tenant);
+        cashier.setRole("cashier");
+        when(tenants.findById(7L)).thenReturn(Optional.of(tenant));
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail("owner@example.com")).thenReturn(Optional.of(cashier));
+        TenantContext.setCurrentTenant(7L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+
+        ResponseStatusException exception = assertThrows(ResponseStatusException.class,
+                () -> service.disposeExpiredBatch(53L, new PharmacyExpiredBatchDisposalRequest(
+                        1, "OTHER", "Test", null), "cashier-disposal"));
+
+        assertEquals(403, exception.getStatusCode().value());
+        verify(batches, never()).findByIdAndTenantId(anyLong(), anyLong());
     }
 
     private Tenant pharmacyTenant() {

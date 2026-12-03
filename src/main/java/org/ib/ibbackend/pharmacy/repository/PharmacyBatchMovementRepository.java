@@ -95,4 +95,22 @@ public interface PharmacyBatchMovementRepository extends JpaRepository<PharmacyB
                                                      @Param("toTime") Instant toTime,
                                                      @Param("hasToTime") boolean hasToTime,
                                                      Pageable pageable);
+
+    @Query("""
+            select m from PharmacyBatchMovement m
+            where m.tenant.id = :tenantId and m.movementType = 'WRITE_OFF'
+              and m.referenceType = 'EXPIRED_BATCH_DISPOSAL'
+              and (:hasProductId = false or m.product.id = :productId)
+              and (:hasFromTime = false or m.createdAt >= :fromTime)
+              and (:hasToTime = false or m.createdAt < :toTime)
+            """)
+    Page<PharmacyBatchMovement> searchTenantExpiredDisposals(
+            @Param("tenantId") Long tenantId,
+            @Param("productId") Long productId,
+            @Param("hasProductId") boolean hasProductId,
+            @Param("fromTime") Instant fromTime,
+            @Param("hasFromTime") boolean hasFromTime,
+            @Param("toTime") Instant toTime,
+            @Param("hasToTime") boolean hasToTime,
+            Pageable pageable);
 }

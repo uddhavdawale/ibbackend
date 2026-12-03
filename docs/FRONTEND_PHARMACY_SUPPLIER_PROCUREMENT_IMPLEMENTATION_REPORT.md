@@ -1,12 +1,12 @@
-# Frontend Handoff: Pharmacy Supplier Procurement
+# Frontend Handoff: Pharmacy Inventory and Procurement
 
 **Date:** 2026-12-03
 **Backend scope:** MEDICAL and PHARMACY tenants
-**Frontend status:** This repository contains the backend/API implementation. It does not contain procurement UI screens.
+**Frontend status:** This repository contains the backend/API implementation. Supplier procurement, stocktake, customer-return inspection, and expired-stock disposal UI screens are not in this repository.
 
 ## 1. Purpose
 
-This report gives the frontend team the API contracts, expected user flows, permissions, validations, response fields, and integration boundaries for implementing supplier procurement in Retail 365.
+This report gives the frontend team the API contracts, expected user flows, permissions, validations, response fields, and integration boundaries for supplier procurement and pharmacy stock-control screens in Retail 365.
 
 The supported business path is:
 
@@ -19,7 +19,7 @@ Existing direct pharmacy stock receipts, pharmacy FEFO checkout, invoice cancell
 - Read `GET /api/tenant/store-profile` and show pharmacy features only when `pharmacyInventoryEnabled` is `true` (`storeType` is `MEDICAL` or `PHARMACY`).
 - Resolve tenant from the authenticated session. Do not send tenant IDs or let the user select another tenant.
 - All procurement reads require a valid authenticated user belonging to the current tenant.
-- Supplier/order/receipt/invoice/payment/return/cancel mutations require one of the existing pharmacy inventory roles: `store_admin`, `store_manager`, or `inventory_manager`.
+- Supplier/order/receipt/invoice/payment/return/cancel and inventory-changing operations (stocktake, return release, expired disposal) require one of the existing pharmacy inventory roles: `store_admin`, `store_manager`, or `inventory_manager`.
 - Apply existing product catalog and billing permissions for product selection and customer checkout.
 - Handle `401` with the existing sign-in flow, `403` as an access/role denial, `404` as a missing or disabled resource, `400` as input or business validation, and `409` as a conflict that needs review.
 - Do not put patient names, prescriptions, or clinical information into supplier, batch, note, or reference fields.
@@ -56,6 +56,8 @@ Inventory/support endpoints used by connected screens:
 | `POST` | `/api/pharmacy/inventory/stocktakes` | Reconcile existing batches using expected and counted quantities |
 | `GET` | `/api/pharmacy/inventory/held-customer-returns` | List positive-quantity returned stock awaiting inspection |
 | `POST` | `/api/pharmacy/inventory/batches/{id}/release-customer-return` | Record inspection and release accepted quantity into a verified batch |
+| `GET` | `/api/pharmacy/inventory/expired-disposals` | Paged history of expired-batch disposals |
+| `POST` | `/api/pharmacy/inventory/batches/{id}/dispose-expired` | Record controlled disposal of an expired batch |
 | `POST` | `/api/invoices` or `/api/non-gst-invoices` | Existing GST / non-GST checkout |
 | `POST` | `/api/returns` | Existing customer return workflow |
 
@@ -316,6 +318,29 @@ Required header: `Idempotency-Key: <unique key for this inspection>`
 - The response identifies the new or matched verified batch and remaining held quantity. Product total does not change; the stock moves from held to saleable. The customer return/refund record is separate.
 - Refresh the held-return list, batch balances, and movement history after success. Keep the same idempotency key and payload for an uncertain retry.
 
+### 4.10 Dispose of expired stock
+
+Use `GET /api/pharmacy/inventory/batches?expiryBefore=<yesterday>&includeEmpty=false` to find batches with positive stock that expired before today. The server independently checks the batch expiry during disposal.
+
+`POST /api/pharmacy/inventory/batches/{batchId}/dispose-expired`
+
+Required header: `Idempotency-Key: <unique key for this disposal>`
+
+```json
+{
+  "quantity": 4,
+  "disposalMethod": "APPROVED_DISPOSAL_PROVIDER",
+  "reason": "Expired stock removed from shelf",
+  "disposalReference": "WASTE-REF-9"
+}
+```
+
+- Only `APPROVED_DISPOSAL_PROVIDER`, `INTERNAL_DESTRUCTION`, or `OTHER` are accepted. `disposalReference` is optional; the reason is required and limited to 350 characters.
+- Only an inventory writer can record a disposal. The batch must have an expiry date earlier than today; an in-date, undated, or empty batch is rejected.
+- Use the supplier-return endpoint for goods returned to a supplier; this disposal API does not create supplier credits or claim compliance with local waste rules.
+- The response includes batch/product IDs, expiry date, disposed quantity, remaining quantities, method, reference, and `idempotentReplay`. History is available from `GET /api/pharmacy/inventory/expired-disposals`.
+- Keep the same key and payload for an uncertain retry. A changed payload with that key is a conflict.
+
 ## 5. Response models and UI state
 
 ### 5.1 Order statuses
@@ -359,7 +384,8 @@ Supplier and purchase-order lists are Spring Data `Page` responses, with content
 8. **Supplier return:** select an order item and its batches from the order’s receipt history/current batch data. Show remaining received and current stock; require supplier credit-note number and reason; confirm the amount shown by the backend.
 9. **Stocktake:** let an authorized manager start from a current batch list, capture physical quantity per batch, and submit the batch ID, expected system quantity, counted quantity, and reason. If the server reports a stale count (`409`), refresh and recount rather than overwriting.
 10. **Customer-return inspection:** show only batches from the held-return endpoint. Require the actual manufacturer batch, expiry, inspected quantity, and inspection note. Explain that only inspected units become saleable and the refund is a separate workflow.
-11. **After mutations:** refresh the affected order, supplier payable summary, batch balances, alerts, and any relevant movement history. Keep status, success, and error state explicit.
+11. **Expired stock disposal:** show expired positive-quantity batches, require the disposal method and reason, confirm the quantity being removed, and refresh the batch, expiry alerts, and disposal history on success.
+12. **After mutations:** refresh the affected order, supplier payable summary, batch balances, alerts, and any relevant movement history. Keep status, success, and error state explicit.
 
 Use the existing design system and authenticated HTTP client. Keep filters and forms keyboard accessible; label units and dates; use text/icon indicators alongside colors for expiry and status; support loading, empty, retry, and permission-denied states.
 
@@ -396,8 +422,9 @@ Supplier payments and credits are procurement records. They do not update custom
 ## 9. Deployment and verification
 
 - Apply Flyway migrations `V46__add_pharmacy_supplier_procurement.sql` and `V47__add_pharmacy_stocktake_and_return_release.sql` before the frontend calls the corresponding routes.
+- The expired-disposal workflow uses the existing batch and movement tables; it does not require another schema migration.
 - Ensure the frontend uses its existing authenticated client and tenant context; no tenant ID should be sent.
-- Latest full backend test run passed: **278 tests**, including procurement receipt/replay, payable limits, supplier balances, supplier returns, and the new stocktake/customer-return inspection cases.
+- Latest full backend test run passed: **281 tests**, including procurement receipt/replay, payable limits, supplier balances, supplier returns, stocktake, customer-return inspection, and expired-stock disposal/access-control cases.
 - Suggested frontend acceptance checks:
   - Retail tenant does not see procurement controls and existing retail screens behave as before.
   - Medical/pharmacy tenant can create a supplier and order with existing tenant products.

@@ -4,6 +4,7 @@ import jakarta.validation.Valid;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchWriteOffRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyBatchVerificationRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyCustomerReturnReleaseRequest;
+import org.ib.ibbackend.pharmacy.dto.PharmacyExpiredBatchDisposalRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyStocktakeRequest;
 import org.ib.ibbackend.pharmacy.dto.PharmacyStockReceiptRequest;
 import org.ib.ibbackend.pharmacy.service.PharmacyInventoryService;
@@ -79,6 +80,16 @@ public class PharmacyInventoryController {
         return pharmacyInventoryService.listWriteOffs(productId, from, to, page, size);
     }
 
+    @GetMapping("/expired-disposals")
+    public Page<Map<String, Object>> listExpiredDisposals(
+            @RequestParam(required = false) Long productId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return pharmacyInventoryService.listExpiredDisposals(productId, from, to, page, size);
+    }
+
     @GetMapping("/stocktakes")
     public Page<Map<String, Object>> listStocktakes(
             @RequestParam(defaultValue = "0") int page,
@@ -109,6 +120,14 @@ public class PharmacyInventoryController {
     public Map<String, Object> writeOffBatch(@PathVariable Long id,
                                               @Valid @RequestBody PharmacyBatchWriteOffRequest request) {
         return pharmacyInventoryService.writeOffBatch(id, request.quantity(), request.reason());
+    }
+
+    @PostMapping("/batches/{id}/dispose-expired")
+    public Map<String, Object> disposeExpiredBatch(
+            @PathVariable Long id,
+            @Valid @RequestBody PharmacyExpiredBatchDisposalRequest request,
+            @RequestHeader("Idempotency-Key") String idempotencyKey) {
+        return pharmacyInventoryService.disposeExpiredBatch(id, request, idempotencyKey);
     }
 
     @PostMapping("/batches/{id}/verify")
