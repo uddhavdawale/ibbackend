@@ -30,6 +30,14 @@ public class PharmacyExpiryActionController {
         return actionService.listCandidates(withinDays, page, size);
     }
 
+    @GetMapping("/reminders")
+    public Page<Map<String, Object>> listDueReminders(
+            @RequestParam(defaultValue = "7") int withinDays,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return actionService.listDueReminders(withinDays, page, size);
+    }
+
     @GetMapping
     public Page<Map<String, Object>> listActions(
             @RequestParam(required = false) PharmacyExpiryActionStatus status,

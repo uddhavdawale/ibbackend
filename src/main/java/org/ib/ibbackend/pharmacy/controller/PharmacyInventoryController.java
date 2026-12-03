@@ -67,6 +67,14 @@ public class PharmacyInventoryController {
         return pharmacyInventoryService.listReplenishmentRecommendations(page, size);
     }
 
+    @GetMapping("/replenishment-recommendations/forecast")
+    public Page<Map<String, Object>> listReplenishmentForecast(
+            @RequestParam(defaultValue = "14") int coverageDays,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return pharmacyInventoryService.listReplenishmentForecast(coverageDays, page, size);
+    }
+
     @GetMapping("/movements")
     public Page<Map<String, Object>> listMovements(
             @RequestParam(required = false) Long productId,

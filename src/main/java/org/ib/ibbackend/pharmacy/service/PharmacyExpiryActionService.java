@@ -84,6 +84,22 @@ public class PharmacyExpiryActionService {
     }
 
     @Transactional(readOnly = true)
+    public Page<Map<String, Object>> listDueReminders(int withinDays, int page, int size) {
+        Long tenantId = requireContext().tenantId();
+        if (withinDays < 0 || withinDays > 30) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "withinDays must be between 0 and 30");
+        }
+        Pageable pageable = PageRequest.of(Math.max(page, 0), safePageSize(size),
+                Sort.by("dueDate").ascending().and(Sort.by("id").ascending()));
+        return actionRepository.findDueReminderActions(tenantId,
+                        java.util.List.of(PharmacyExpiryActionStatus.OPEN,
+                                PharmacyExpiryActionStatus.IN_PROGRESS),
+                        LocalDate.now().plusDays(withinDays), pageable)
+                .map(this::actionView);
+    }
+
+    @Transactional(readOnly = true)
     public Map<String, Object> getAction(Long actionId) {
         Long tenantId = requireContext().tenantId();
         PharmacyExpiryAction action = actionRepository.findByIdAndTenantId(actionId, tenantId)

@@ -12,6 +12,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
+import java.time.LocalDate;
 import java.util.Optional;
 
 public interface PharmacyExpiryActionRepository extends JpaRepository<PharmacyExpiryAction, Long> {
@@ -46,6 +47,18 @@ public interface PharmacyExpiryActionRepository extends JpaRepository<PharmacyEx
 
     @EntityGraph(attributePaths = {"batch", "batch.product", "assignedUser"})
     Optional<PharmacyExpiryAction> findByIdAndTenantId(Long id, Long tenantId);
+
+    @EntityGraph(attributePaths = {"batch", "batch.product", "assignedUser"})
+    @Query("""
+            select a from PharmacyExpiryAction a
+            where a.tenant.id = :tenantId
+              and a.status in :activeStatuses
+              and a.dueDate <= :dueThrough
+            """)
+    Page<PharmacyExpiryAction> findDueReminderActions(@Param("tenantId") Long tenantId,
+                                                     @Param("activeStatuses") java.util.Collection<PharmacyExpiryActionStatus> activeStatuses,
+                                                     @Param("dueThrough") LocalDate dueThrough,
+                                                     Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from PharmacyExpiryAction a where a.id = :id and a.tenant.id = :tenantId")

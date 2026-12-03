@@ -18,6 +18,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.LocalDate;
@@ -150,6 +152,27 @@ class PharmacyExpiryActionServiceTest {
         assertEquals(403, exception.getStatusCode().value());
         verify(actions, never()).searchTenantActions(anyLong(), any(), anyBoolean(), any(),
                 anyBoolean(), any(), any(), any());
+    }
+
+    @Test
+    void returnsOnDemandDueRemindersForOpenWorkOnly() {
+        PharmacyExpiryActionRepository actions = mock(PharmacyExpiryActionRepository.class);
+        Tenant tenant = pharmacyTenant();
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        PharmacyExpiryActionService service = new PharmacyExpiryActionService(
+                actions, mock(PharmacyBatchRepository.class), tenants, users);
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail("admin@example.com")).thenReturn(Optional.of(user(1L, tenant, "store_admin")));
+        when(actions.findDueReminderActions(eq(7L), anyCollection(),
+                eq(LocalDate.now().plusDays(7)), any(Pageable.class))).thenReturn(Page.empty());
+        authenticate();
+
+        var result = service.listDueReminders(7, 0, 50);
+
+        assertEquals(0, result.getTotalElements());
+        verify(actions).findDueReminderActions(eq(7L), anyCollection(),
+                eq(LocalDate.now().plusDays(7)), any(Pageable.class));
     }
 
     private void authenticate() {

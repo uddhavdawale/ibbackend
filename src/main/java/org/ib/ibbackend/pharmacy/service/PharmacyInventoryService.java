@@ -36,6 +36,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.Duration;
 import java.time.ZoneId;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -256,6 +257,52 @@ public class PharmacyInventoryService {
                     recommendation.put("suggestedOrderQuantity", consistent
                             ? (int) Math.max(0, minimumStock - saleableQuantity) : 0);
                     recommendation.put("basis", "MINIMUM_STOCK_GAP");
+                    return recommendation;
+                });
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Map<String, Object>> listReplenishmentForecast(int coverageDays, int page, int size) {
+        Long tenantId = requirePharmacyTenant();
+        if (coverageDays < 1 || coverageDays > 90) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "coverageDays must be between 1 and 90");
+        }
+        LocalDate today = LocalDate.now();
+        Pageable pageable = PageRequest.of(Math.max(page, 0), safePageSize(size));
+        return productRepository.findPharmacyReplenishmentForecastCandidates(
+                        tenantId, today, Instant.now().minus(Duration.ofDays(30)), coverageDays, pageable)
+                .map(candidate -> {
+                    long productQuantity = candidate.getProductQuantity() == null
+                            ? 0 : candidate.getProductQuantity();
+                    long batchQuantity = candidate.getBatchQuantity() == null
+                            ? 0 : candidate.getBatchQuantity();
+                    long saleableQuantity = candidate.getSaleableQuantity() == null
+                            ? 0 : candidate.getSaleableQuantity();
+                    long openOrderQuantity = candidate.getOpenOrderQuantity() == null
+                            ? 0 : candidate.getOpenOrderQuantity();
+                    long unitsSold = candidate.getUnitsSoldLast30Days() == null
+                            ? 0 : candidate.getUnitsSoldLast30Days();
+                    long targetStock = candidate.getTargetStock() == null
+                            ? candidate.getMinimumStock() : candidate.getTargetStock();
+                    boolean consistent = productQuantity == batchQuantity;
+                    Map<String, Object> recommendation = new LinkedHashMap<>();
+                    recommendation.put("productId", candidate.getProductId());
+                    recommendation.put("productName", candidate.getProductName());
+                    recommendation.put("sku", candidate.getSku());
+                    recommendation.put("minimumStock", candidate.getMinimumStock());
+                    recommendation.put("productQuantity", productQuantity);
+                    recommendation.put("batchQuantity", batchQuantity);
+                    recommendation.put("saleableQuantity", saleableQuantity);
+                    recommendation.put("unitsSoldLast30Days", unitsSold);
+                    recommendation.put("averageDailySales", unitsSold / 30.0);
+                    recommendation.put("openOrderQuantity", openOrderQuantity);
+                    recommendation.put("targetStock", targetStock);
+                    recommendation.put("inventoryConsistent", consistent);
+                    recommendation.put("reviewRequired", !consistent);
+                    recommendation.put("suggestedOrderQuantity", consistent
+                            ? Math.max(0, targetStock - saleableQuantity - openOrderQuantity) : 0);
+                    recommendation.put("basis", "MINIMUM_STOCK_AND_RECENT_SALES");
                     return recommendation;
                 });
     }

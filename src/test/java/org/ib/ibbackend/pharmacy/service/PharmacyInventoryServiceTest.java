@@ -549,6 +549,35 @@ class PharmacyInventoryServiceTest {
         verify(products).findPharmacyReplenishmentCandidates(eq(7L), any(LocalDate.class), any(Pageable.class));
     }
 
+    @Test
+    void forecastUsesRecentSalesAndOpenOrdersAndSuppressesInconsistentSuggestions() {
+        PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
+        PharmacyBatchMovementRepository batchMovements = mock(PharmacyBatchMovementRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        PharmacyInventoryService service = new PharmacyInventoryService(
+                batches, batchMovements, products, tenants, mock(InventoryMovementRepository.class), users,
+                mock(PharmacyStocktakeRepository.class));
+        Tenant tenant = pharmacyTenant();
+        when(tenants.findById(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail("owner@example.com")).thenReturn(Optional.of(owner(tenant)));
+        when(products.findPharmacyReplenishmentForecastCandidates(
+                eq(7L), any(LocalDate.class), any(Instant.class), eq(14), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(
+                        forecastCandidate(1L, 10, 4, 4L, 3L, 28L, 2L, 14L),
+                        forecastCandidate(2L, 10, 3, 5L, 3L, 28L, 0L, 14L))));
+        TenantContext.setCurrentTenant(7L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+
+        var result = service.listReplenishmentForecast(14, 0, 50);
+
+        assertEquals(9L, result.getContent().get(0).get("suggestedOrderQuantity"));
+        assertEquals(0L, result.getContent().get(1).get("suggestedOrderQuantity"));
+        assertEquals(true, result.getContent().get(1).get("reviewRequired"));
+    }
+
     private Tenant pharmacyTenant() {
         Tenant tenant = new Tenant();
         tenant.setId(7);
@@ -575,6 +604,27 @@ class PharmacyInventoryServiceTest {
             public Integer getProductQuantity() { return productQuantity; }
             public Long getBatchQuantity() { return batchQuantity; }
             public Long getSaleableQuantity() { return saleableQuantity; }
+            public Long getUnitsSoldLast30Days() { return 0L; }
+            public Long getOpenOrderQuantity() { return 0L; }
+            public Long getTargetStock() { return (long) minimumStock; }
+        };
+    }
+
+    private PharmacyReplenishmentCandidate forecastCandidate(Long productId, int minimumStock,
+                                                               int productQuantity, long batchQuantity,
+                                                               long saleableQuantity, long unitsSold,
+                                                               long openOrders, long targetStock) {
+        return new PharmacyReplenishmentCandidate() {
+            public Long getProductId() { return productId; }
+            public String getProductName() { return "Medicine " + productId; }
+            public String getSku() { return "SKU-" + productId; }
+            public Integer getMinimumStock() { return minimumStock; }
+            public Integer getProductQuantity() { return productQuantity; }
+            public Long getBatchQuantity() { return batchQuantity; }
+            public Long getSaleableQuantity() { return saleableQuantity; }
+            public Long getUnitsSoldLast30Days() { return unitsSold; }
+            public Long getOpenOrderQuantity() { return openOrders; }
+            public Long getTargetStock() { return targetStock; }
         };
     }
 

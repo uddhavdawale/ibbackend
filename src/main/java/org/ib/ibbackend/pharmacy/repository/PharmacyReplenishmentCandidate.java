@@ -8,4 +8,7 @@ public interface PharmacyReplenishmentCandidate {
     Integer getProductQuantity();
     Long getBatchQuantity();
     Long getSaleableQuantity();
+    Long getUnitsSoldLast30Days();
+    Long getOpenOrderQuantity();
+    Long getTargetStock();
 }

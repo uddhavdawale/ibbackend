@@ -51,6 +51,17 @@ public interface PharmacyBatchRepository extends JpaRepository<PharmacyBatch, Lo
                                                                        Long productId,
                                                                        String batchNumber);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select b from PharmacyBatch b
+            where b.tenant.id = :tenantId and b.product.id = :productId
+              and b.batchNumber = :batchNumber
+            """)
+    Optional<PharmacyBatch> findByTenantProductAndBatchNumberForUpdate(
+            @Param("tenantId") Long tenantId,
+            @Param("productId") Long productId,
+            @Param("batchNumber") String batchNumber);
+
     @Query("""
             select b from PharmacyBatch b
             where b.tenant.id = :tenantId

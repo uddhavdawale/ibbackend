@@ -87,7 +87,103 @@ public interface ProductRepository extends JpaRepository<Product,Long> {
             @Param("tenantId") Long tenantId,
             @Param("today") LocalDate today,
             Pageable pageable);
+
+    @Query(value = """
+            WITH batch_totals AS (
+                SELECT b.product_id,
+                       COALESCE(SUM(b.available_quantity), 0)::BIGINT AS "batchQuantity",
+                       COALESCE(SUM(CASE
+                           WHEN b.available_quantity > 0 AND b.saleable = TRUE
+                            AND (b.expiry_date IS NULL OR b.expiry_date >= :today)
+                           THEN b.available_quantity ELSE 0 END), 0)::BIGINT AS "saleableQuantity"
+                FROM pharmacy_batches b
+                WHERE b.tenant_id = :tenantId
+                GROUP BY b.product_id
+            ),
+            sales_totals AS (
+                SELECT m.product_id, COALESCE(SUM(-m.delta_quantity), 0)::BIGINT AS "unitsSold"
+                FROM pharmacy_batch_movements m
+                WHERE m.tenant_id = :tenantId AND m.movement_type = 'SALE'
+                  AND m.delta_quantity < 0 AND m.created_at >= :since
+                GROUP BY m.product_id
+            ),
+            open_orders AS (
+                SELECT i.product_id,
+                       COALESCE(SUM(i.ordered_quantity - i.received_quantity), 0)::BIGINT AS "openQuantity"
+                FROM pharmacy_purchase_order_items i
+                JOIN pharmacy_purchase_orders o ON o.id = i.purchase_order_id
+                WHERE o.tenant_id = :tenantId
+                  AND o.status IN ('ORDERED', 'PARTIALLY_RECEIVED')
+                GROUP BY i.product_id
+            ),
+            candidates AS (
+                SELECT p.id AS "productId", p.name AS "productName", p.sku AS "sku",
+                       p.min_stock AS "minimumStock", COALESCE(p.quantity, 0)::BIGINT AS "productQuantity",
+                       COALESCE(b."batchQuantity", 0)::BIGINT AS "batchQuantity",
+                       COALESCE(b."saleableQuantity", 0)::BIGINT AS "saleableQuantity",
+                       COALESCE(s."unitsSold", 0)::BIGINT AS "unitsSoldLast30Days",
+                       COALESCE(o."openQuantity", 0)::BIGINT AS "openOrderQuantity",
+                       GREATEST(p.min_stock,
+                           CEIL(COALESCE(s."unitsSold", 0) * :coverageDays / 30.0)::BIGINT) AS "targetStock"
+                FROM products p
+                LEFT JOIN batch_totals b ON b.product_id = p.id
+                LEFT JOIN sales_totals s ON s.product_id = p.id
+                LEFT JOIN open_orders o ON o.product_id = p.id
+                WHERE p.tenant_id = :tenantId AND p.min_stock IS NOT NULL AND p.min_stock > 0
+            )
+            SELECT * FROM candidates
+            WHERE "targetStock" - "saleableQuantity" - "openOrderQuantity" > 0
+            ORDER BY "targetStock" - "saleableQuantity" - "openOrderQuantity" DESC,
+                     "productName" ASC, "productId" ASC
+            """, countQuery = """
+            WITH batch_totals AS (
+                SELECT b.product_id,
+                       COALESCE(SUM(CASE
+                           WHEN b.available_quantity > 0 AND b.saleable = TRUE
+                            AND (b.expiry_date IS NULL OR b.expiry_date >= :today)
+                           THEN b.available_quantity ELSE 0 END), 0)::BIGINT AS saleable_quantity
+                FROM pharmacy_batches b
+                WHERE b.tenant_id = :tenantId
+                GROUP BY b.product_id
+            ),
+            sales_totals AS (
+                SELECT m.product_id, COALESCE(SUM(-m.delta_quantity), 0)::BIGINT AS units_sold
+                FROM pharmacy_batch_movements m
+                WHERE m.tenant_id = :tenantId AND m.movement_type = 'SALE'
+                  AND m.delta_quantity < 0 AND m.created_at >= :since
+                GROUP BY m.product_id
+            ),
+            open_orders AS (
+                SELECT i.product_id,
+                       COALESCE(SUM(i.ordered_quantity - i.received_quantity), 0)::BIGINT AS open_quantity
+                FROM pharmacy_purchase_order_items i
+                JOIN pharmacy_purchase_orders o ON o.id = i.purchase_order_id
+                WHERE o.tenant_id = :tenantId
+                  AND o.status IN ('ORDERED', 'PARTIALLY_RECEIVED')
+                GROUP BY i.product_id
+            )
+            SELECT COUNT(*)
+            FROM products p
+            LEFT JOIN batch_totals b ON b.product_id = p.id
+            LEFT JOIN sales_totals s ON s.product_id = p.id
+            LEFT JOIN open_orders o ON o.product_id = p.id
+            WHERE p.tenant_id = :tenantId AND p.min_stock IS NOT NULL AND p.min_stock > 0
+              AND COALESCE(b.saleable_quantity, 0) + COALESCE(o.open_quantity, 0)
+                  < GREATEST(p.min_stock,
+                      CEIL(COALESCE(s.units_sold, 0) * :coverageDays / 30.0)::BIGINT)
+            """, nativeQuery = true)
+    Page<PharmacyReplenishmentCandidate> findPharmacyReplenishmentForecastCandidates(
+            @Param("tenantId") Long tenantId,
+            @Param("today") LocalDate today,
+            @Param("since") java.time.Instant since,
+            @Param("coverageDays") int coverageDays,
+            Pageable pageable);
     Optional<Product> findByIdAndTenantId(Long id, Long tenantId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Product p WHERE p.sku = :sku AND p.tenant.id = :tenantId")
+    Optional<Product> findBySkuAndTenantIdForUpdate(@Param("sku") String sku,
+                                                    @Param("tenantId") Long tenantId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT p FROM Product p WHERE p.id = :id AND p.tenant.id = :tenantId")
