@@ -18,13 +18,17 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
 import java.security.PrivateKey;
+import java.security.interfaces.RSAPrivateCrtKey;
+import java.security.spec.RSAPublicKeySpec;
 import java.security.spec.PKCS8EncodedKeySpec;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 
 @Service
 public class LoginCryptoService {
+    private static final String LOGIN_ENCRYPTION_SCHEME = "rsa-aes-gcm-v1";
     private static final int GCM_TAG_LENGTH_BITS = 128;
     private static final int EXPECTED_GCM_IV_BYTES = 12;
     private static final int MAX_ENCRYPTED_PAYLOAD_BYTES = 16 * 1024;
@@ -103,6 +107,85 @@ public class LoginCryptoService {
         return !isBlank(request.getEncryptedPayload())
                 || !isBlank(request.getEncryptedKey())
                 || !isBlank(request.getIv());
+    }
+
+    public void validateLoginEnvelopeMetadata(LoginRequest request) {
+        if (request == null) {
+            throw new InvalidLoginCryptoPayloadException("Login request is required");
+        }
+        if (!LOGIN_ENCRYPTION_SCHEME.equals(request.getScheme())) {
+            throw new InvalidLoginCryptoPayloadException("Unsupported encrypted login scheme");
+        }
+
+        String requestKeyId = request.getKeyId();
+        if (isBlank(requestKeyId) || !getSensitiveDataKeyId().equals(requestKeyId)) {
+            throw new InvalidLoginCryptoPayloadException("Encrypted login key ID does not match the active key");
+        }
+    }
+
+    public String decryptEncryptedPayload(String encryptedPayloadB64, String encryptedKeyB64, String ivB64) {
+        try {
+            byte[] encryptedPayloadBytes = decodeBase64(
+                    encryptedPayloadB64, MAX_ENCRYPTED_PAYLOAD_BYTES, "payload");
+            byte[] encryptedKeyBytes = decodeBase64(encryptedKeyB64, MAX_ENCRYPTED_KEY_BYTES, "key");
+            byte[] ivBytes = decodeBase64(ivB64, MAX_IV_BYTES, "iv");
+            if (ivBytes.length != EXPECTED_GCM_IV_BYTES) {
+                throw new InvalidLoginCryptoPayloadException("Invalid IV size");
+            }
+
+            byte[] rawAesKey = decryptAesKeySha256(encryptedKeyBytes, resolvePrivateKey());
+            if (rawAesKey.length != 32) {
+                throw new InvalidLoginCryptoPayloadException("Sensitive field AES key must be 256 bits");
+            }
+            Cipher aesCipher = Cipher.getInstance("AES/GCM/NoPadding");
+            aesCipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(rawAesKey, "AES"),
+                    new GCMParameterSpec(GCM_TAG_LENGTH_BITS, ivBytes));
+            return new String(aesCipher.doFinal(encryptedPayloadBytes), StandardCharsets.UTF_8);
+        } catch (InvalidLoginCryptoPayloadException ex) {
+            throw ex;
+        } catch (GeneralSecurityException ex) {
+            throw new InvalidLoginCryptoPayloadException("Unable to decrypt sensitive field", ex);
+        }
+    }
+
+    public String getSensitiveDataPublicKeyPem() {
+        PrivateKey privateKey = resolvePrivateKey();
+        if (!(privateKey instanceof RSAPrivateCrtKey rsaPrivateKey)) {
+            throw new InvalidLoginCryptoPayloadException("RSA public key cannot be derived");
+        }
+        try {
+            byte[] encoded = KeyFactory.getInstance("RSA")
+                    .generatePublic(new RSAPublicKeySpec(rsaPrivateKey.getModulus(),
+                            rsaPrivateKey.getPublicExponent()))
+                    .getEncoded();
+            String base64 = Base64.getMimeEncoder(64, new byte[]{'\n'}).encodeToString(encoded);
+            return "-----BEGIN PUBLIC KEY-----\n" + base64 + "\n-----END PUBLIC KEY-----";
+        } catch (GeneralSecurityException ex) {
+            throw new InvalidLoginCryptoPayloadException("RSA public key cannot be derived", ex);
+        }
+    }
+
+    public String getSensitiveDataKeyId() {
+        try {
+            byte[] publicKey = Base64.getDecoder().decode(
+                    getSensitiveDataPublicKeyPem()
+                            .replace("-----BEGIN PUBLIC KEY-----", "")
+                            .replace("-----END PUBLIC KEY-----", "")
+                            .replaceAll("\\s", ""));
+            byte[] fingerprint = MessageDigest.getInstance("SHA-256").digest(publicKey);
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(fingerprint);
+        } catch (GeneralSecurityException ex) {
+            throw new InvalidLoginCryptoPayloadException("RSA public key fingerprint unavailable", ex);
+        }
+    }
+
+    private byte[] decryptAesKeySha256(byte[] encryptedKeyBytes, PrivateKey privateKey)
+            throws GeneralSecurityException {
+        Cipher rsaCipher = Cipher.getInstance("RSA/ECB/OAEPPadding");
+        OAEPParameterSpec oaepSpec = new OAEPParameterSpec(
+                "SHA-256", "MGF1", MGF1ParameterSpec.SHA256, PSource.PSpecified.DEFAULT);
+        rsaCipher.init(Cipher.DECRYPT_MODE, privateKey, oaepSpec);
+        return rsaCipher.doFinal(encryptedKeyBytes);
     }
 
     private String decrypt(String encryptedPayloadB64, String encryptedKeyB64, String ivB64) throws GeneralSecurityException {

@@ -1,5 +1,7 @@
 package org.ib.ibbackend.dto;
 
+import java.time.LocalDate;
+
 public class CustomerProfileRequest {
     private Long tenantId;
     private String customerName;
@@ -7,6 +9,7 @@ public class CustomerProfileRequest {
     private String address;
     private String gstNumber;
     private String phone;
+    private LocalDate dateOfBirth;
     private String email;
 
     public Long getTenantId() {
@@ -55,6 +58,14 @@ public class CustomerProfileRequest {
 
     public void setPhone(String phone) {
         this.phone = phone;
+    }
+
+    public LocalDate getDateOfBirth() {
+        return dateOfBirth;
+    }
+
+    public void setDateOfBirth(LocalDate dateOfBirth) {
+        this.dateOfBirth = dateOfBirth;
     }
 
     public String getEmail() {

@@ -1,6 +1,8 @@
 package org.ib.ibbackend.pharmacy.controller;
 
 import org.ib.ibbackend.pharmacy.dto.StoreTypeRequest;
+import org.ib.ibbackend.retail.dto.RetailBusinessCategoryRequest;
+import org.ib.ibbackend.retail.entity.RetailBusinessCategory;
 import org.ib.ibbackend.pharmacy.entity.StoreType;
 import org.ib.ibbackend.entity.Tenant;
 import org.ib.ibbackend.entity.User;
@@ -69,6 +71,26 @@ public class TenantStoreProfileController {
             pharmacyInventoryService.initializeLegacyBatches(tenantId);
         }
         tenant.setStoreType(requested);
+        if (requested.usesPharmacyInventory()) {
+            tenant.setRetailBusinessCategory(null);
+        } else if (tenant.getRetailBusinessCategory() == null) {
+            tenant.setRetailBusinessCategory(RetailBusinessCategory.GENERAL);
+        }
+        return profile(tenantRepository.save(tenant));
+    }
+
+    @PutMapping("/business-category")
+    @Transactional
+    public Map<String, Object> updateBusinessCategory(
+            @NotNull @Valid @RequestBody RetailBusinessCategoryRequest request) {
+        Long tenantId = requireStoreAdminTenant();
+        Tenant tenant = tenantRepository.findByIdForUpdate(tenantId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied"));
+        if (tenant.getStoreType().usesPharmacyInventory()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Retail business categories are only available for RETAIL stores");
+        }
+        tenant.setRetailBusinessCategory(request.businessCategory());
         return profile(tenantRepository.save(tenant));
     }
 
@@ -95,6 +117,12 @@ public class TenantStoreProfileController {
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("storeType", tenant.getStoreType());
         response.put("pharmacyInventoryEnabled", tenant.getStoreType().usesPharmacyInventory());
+        RetailBusinessCategory category = tenant.getRetailBusinessCategory();
+        if (!tenant.getStoreType().usesPharmacyInventory() && category == null) {
+            category = RetailBusinessCategory.GENERAL;
+        }
+        response.put("businessCategory", tenant.getStoreType().usesPharmacyInventory()
+                ? null : category.name());
         return response;
     }
 }

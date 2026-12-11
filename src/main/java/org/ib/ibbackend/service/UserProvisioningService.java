@@ -4,6 +4,7 @@ import org.ib.ibbackend.dto.SignupRequest;
 import org.ib.ibbackend.entity.RetailerStatus;
 import org.ib.ibbackend.entity.Tenant;
 import org.ib.ibbackend.pharmacy.entity.StoreType;
+import org.ib.ibbackend.retail.entity.RetailBusinessCategory;
 import org.ib.ibbackend.entity.User;
 import org.ib.ibbackend.repository.TenantRepository;
 import org.ib.ibbackend.security.UserRolePolicy;
@@ -63,6 +64,9 @@ public class UserProvisioningService {
                               String normalizedEmail,
                               String normalizedUsername,
                               Optional<User> creatorOpt) {
+        if (creatorOpt.isPresent() && request.getDateOfBirth() != null) {
+            throw new IllegalArgumentException("Date of birth is only supported for store owner profiles");
+        }
         return creatorOpt
                 .map(creator -> buildChildUserFromCreator(creator, request, normalizedEmail, normalizedUsername))
                 .orElseGet(() -> buildRootUser(request, normalizedEmail, normalizedUsername));
@@ -111,6 +115,10 @@ public class UserProvisioningService {
 
     private User buildRootUser(SignupRequest request, String normalizedEmail, String normalizedUsername) {
         User user = buildCommonUserFields(request, normalizedEmail, normalizedUsername);
+        if (request.getDateOfBirth() != null && request.getDateOfBirth().isAfter(java.time.LocalDate.now())) {
+            throw new IllegalArgumentException("Date of birth cannot be in the future");
+        }
+        user.setDateOfBirth(request.getDateOfBirth());
         String businessName = resolveBusinessName(request.getBusinessName());
 
         user.setBusinessName(businessName);
@@ -194,8 +202,24 @@ public class UserProvisioningService {
         tenant.setGstin(validGstin(request.getGstin()));
         tenant.setPhone(withinLimit(trimToNull(request.getPhone()), 32));
         tenant.setEmail(email);
-        tenant.setStoreType(resolveStoreType(request.getStoreType()));
+        StoreType storeType = resolveStoreType(request.getStoreType());
+        tenant.setStoreType(storeType);
+        tenant.setRetailBusinessCategory(resolveBusinessCategory(request.getBusinessCategory(), storeType));
         return tenantRepository.save(tenant);
+    }
+
+    private RetailBusinessCategory resolveBusinessCategory(String businessCategory, StoreType storeType) {
+        if (businessCategory == null || businessCategory.isBlank()) {
+            return storeType == StoreType.RETAIL ? RetailBusinessCategory.GENERAL : null;
+        }
+        if (storeType != StoreType.RETAIL) {
+            throw new IllegalArgumentException("businessCategory is only supported for RETAIL stores");
+        }
+        try {
+            return RetailBusinessCategory.valueOf(businessCategory.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Unsupported retail business category");
+        }
     }
 
     private StoreType resolveStoreType(String storeType) {

@@ -113,10 +113,10 @@ public class AuditController {
                     PageRequest.of(safePage, safeSize)
             );
 
-            Map<Long, String> roleByUserId = resolveRoles(rows.getContent());
+            Map<Long, User> actorByUserId = resolveActors(rows.getContent());
             List<Map<String, Object>> items = new ArrayList<>();
             for (AuditLog row : rows.getContent()) {
-                items.add(toAuditPayload(row, roleByUserId));
+                items.add(toAuditPayload(row, actorByUserId));
             }
 
             Map<String, Object> payload = new LinkedHashMap<>();
@@ -370,17 +370,20 @@ public class AuditController {
         return tenantId != null ? tenantId : TENANT_GLOBAL_SCOPE;
     }
 
-    private Map<String, Object> toAuditPayload(AuditLog row, Map<Long, String> roleByUserId) {
+    private Map<String, Object> toAuditPayload(AuditLog row, Map<Long, User> actorByUserId) {
+        User actor = row.getUserId() == null ? null : actorByUserId.get(row.getUserId());
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("audit_id", row.getId());
         payload.put("actor_user_id", row.getUserId());
-        payload.put("actor_role", resolveActorRole(row, roleByUserId));
+        payload.put("actor_name", resolveActorName(row, actor));
+        payload.put("actor_role", resolveActorRole(row, actor));
         payload.put("action_type", row.getAction());
         payload.put("resource_type", resolveResourceType(row));
         payload.put("resource_id", row.getResourceId());
         payload.put("tenant_id", row.getTenantId());
         payload.put("event_timestamp", row.getOccurredAt());
         payload.put("outcome", row.getOutcome());
+        payload.put("detail", row.getDetail());
         payload.put("ip_address", row.getIpAddress());
         payload.put("device_context", row.getUserAgent());
         payload.put("metadata", buildMetadata(row));
@@ -396,6 +399,25 @@ public class AuditController {
             return "unknown";
         }
         return roleByUserId.getOrDefault(userId, "unknown");
+    }
+
+    private String resolveActorRole(AuditLog row, User actor) {
+        if (row.getActorRole() != null && !row.getActorRole().isBlank()) {
+            return row.getActorRole();
+        }
+        return actor == null ? "unknown" : normalizeRole(actor.getRole());
+    }
+
+    private String resolveActorName(AuditLog row, User actor) {
+        if (actor != null) {
+            if (actor.getOwnerName() != null && !actor.getOwnerName().isBlank()) {
+                return actor.getOwnerName();
+            }
+            if (actor.getUsername() != null && !actor.getUsername().isBlank()) {
+                return actor.getUsername();
+            }
+        }
+        return row.getUserId() == null ? "System" : "User #" + row.getUserId();
     }
 
     private String resolveResourceType(AuditLog row) {
@@ -456,6 +478,28 @@ public class AuditController {
             roleByUserId.put(user.getId(), normalizeRole(user.getRole()));
         }
         return roleByUserId;
+    }
+
+    private Map<Long, User> resolveActors(List<AuditLog> rows) {
+        if (rows == null || rows.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        Set<Long> userIds = new HashSet<>();
+        for (AuditLog row : rows) {
+            if (row.getUserId() != null) {
+                userIds.add(row.getUserId());
+            }
+        }
+        if (userIds.isEmpty()) {
+            return Collections.emptyMap();
+        }
+
+        Map<Long, User> actorByUserId = new HashMap<>();
+        for (User user : userRepository.findAllById(userIds)) {
+            actorByUserId.put(user.getId(), user);
+        }
+        return actorByUserId;
     }
 
     private Collection<String> accessEventActions() {

@@ -17,7 +17,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         AuthFlowProperties.class})
 @EnableJpaRepositories(basePackages = {
         "org.ib.ibbackend.repository",
-        "org.ib.ibbackend.pharmacy.repository"
+        "org.ib.ibbackend.pharmacy.repository",
+        "org.ib.ibbackend.retail.repository"
 })
 @EnableSpringDataWebSupport(pageSerializationMode = EnableSpringDataWebSupport.PageSerializationMode.VIA_DTO)
 @EnableScheduling

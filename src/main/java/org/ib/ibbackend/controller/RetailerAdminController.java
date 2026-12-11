@@ -3,6 +3,7 @@ package org.ib.ibbackend.controller;
 import org.ib.ibbackend.entity.AuditLog;
 import org.ib.ibbackend.entity.RetailerStatus;
 import org.ib.ibbackend.entity.User;
+import org.ib.ibbackend.pharmacy.entity.StoreType;
 import org.ib.ibbackend.repository.AuditLogRepository;
 import org.ib.ibbackend.repository.UserRepository;
 import org.ib.ibbackend.security.UserRolePolicy;
@@ -425,6 +426,7 @@ public class RetailerAdminController {
 
     private Map<String, Object> toRetailerSummary(User user) {
         Map<String, Object> item = new LinkedHashMap<>();
+        StoreType storeType = user.getTenant() != null ? user.getTenant().getStoreType() : null;
         item.put("id", user.getId());
         item.put("businessName", user.getBusinessName());
         item.put("ownerName", user.getOwnerName());
@@ -434,10 +436,25 @@ public class RetailerAdminController {
         item.put("city", user.getCity());
         item.put("state", user.getAddress());
         item.put("status", user.getApprovalStatus() != null ? user.getApprovalStatus().name() : "PENDING_APPROVAL");
-        item.put("businessType", "Retail Store");
+        item.put("storeType", storeType != null ? storeType.name() : null);
+        item.put("businessCategory", user.getTenant() != null
+                && user.getTenant().getRetailBusinessCategory() != null
+                ? user.getTenant().getRetailBusinessCategory().name() : null);
+        item.put("businessType", toBusinessType(storeType));
         item.put("assignedAdmin", "Asha");
         item.put("createdAt", user.getCreatedAt() != null ? user.getCreatedAt().toString() : null);
         return item;
+    }
+
+    private String toBusinessType(StoreType storeType) {
+        if (storeType == null) {
+            return null;
+        }
+        return switch (storeType) {
+            case RETAIL -> "Retail Store";
+            case MEDICAL -> "Medical Store";
+            case PHARMACY -> "Pharmacy";
+        };
     }
 
     private Map<String, Object> toUserSummary(User user) {

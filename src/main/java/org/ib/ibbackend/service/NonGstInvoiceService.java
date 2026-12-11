@@ -55,6 +55,9 @@ public class NonGstInvoiceService {
     @Autowired
     private SellOrderAdjustmentSupport sellOrderAdjustmentSupport;
 
+    @Autowired(required = false)
+    private PromotionOfferService promotionOfferService;
+
     @Autowired
     public NonGstInvoiceService(
             NonGstInvoiceRepository nonGstInvoiceRepository,
@@ -181,23 +184,50 @@ public class NonGstInvoiceService {
         List<NonGstInvoiceItem> items = new ArrayList<>();
         BigDecimal subtotal = BigDecimal.ZERO;
 
+        Map<Long, Product> productsById = new HashMap<>();
         for (NonGstInvoiceRequestItem requestItem : request.getItems()) {
-            Product product = productRepository.findByIdAndTenantIdForUpdate(requestItem.getProductId(), tenantId)
-                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Product not found for tenant: " + requestItem.getProductId()));
+            productsById.computeIfAbsent(requestItem.getProductId(), productId ->
+                    productRepository.findByIdAndTenantIdForUpdate(productId, tenantId)
+                            .orElseThrow(() -> new ResponseStatusException(
+                                    HttpStatus.BAD_REQUEST, "Product not found for tenant: " + productId)));
+        }
+        PromotionOfferService.AppliedOffer appliedOffer = null;
+        if (request.getPromoCode() != null && !request.getPromoCode().isBlank()) {
+            if (promotionOfferService == null) {
+                throw new IllegalStateException("Promotion offer service is not configured");
+            }
+            appliedOffer = promotionOfferService.reserveForInvoice(
+                    tenantId,
+                    request.getPromoCode(),
+                    request.getItems().stream().map(NonGstInvoiceRequestItem::getProductId).toList());
+        }
+
+        BigDecimal promoDiscountAmount = BigDecimal.ZERO;
+        for (NonGstInvoiceRequestItem requestItem : request.getItems()) {
+            Product product = productsById.get(requestItem.getProductId());
 
             int qty = requestItem.getQty() == null ? 0 : requestItem.getQty();
             if (qty <= 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Qty must be greater than zero");
             }
 
-            BigDecimal price = requestItem.getPrice() == null ? BigDecimal.ZERO : requestItem.getPrice();
+            boolean promoEligibleItem = appliedOffer != null
+                    && appliedOffer.productId().equals(product.getId());
+            BigDecimal price = promoEligibleItem
+                    ? appliedOffer.offerPrice()
+                    : requestItem.getPrice() == null ? BigDecimal.ZERO : requestItem.getPrice();
             if (price.compareTo(BigDecimal.ZERO) <= 0) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Item price must be positive");
+            }
+            if (promoEligibleItem) {
+                promoDiscountAmount = promoDiscountAmount.add(
+                        appliedOffer.discountAmount().multiply(BigDecimal.valueOf(qty)));
             }
 
             NonGstInvoiceItem item = new NonGstInvoiceItem();
             item.setInvoice(invoice);
             item.setProduct(product);
+            item.setUnit(product.getInventoryUnit());
                 item.setName(sanitizeText(requestItem.getName(), 255) != null ? sanitizeText(requestItem.getName(), 255) : product.getName());
                 item.setSku(product.getSku());
                 item.setHsn(product.getHsnSac());
@@ -243,6 +273,11 @@ public class NonGstInvoiceService {
         invoice.setSubtotal(subtotal);
         invoice.setGstAmount(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
         invoice.setGrandTotal(subtotal);
+        if (appliedOffer != null) {
+            invoice.setPromoOfferId(appliedOffer.id());
+            invoice.setPromoCode(appliedOffer.code());
+            invoice.setPromoDiscountAmount(promoDiscountAmount.setScale(2, RoundingMode.HALF_UP));
+        }
 
         BigDecimal paidAmount = request.getPaidAmount() == null
                 ? BigDecimal.ZERO : request.getPaidAmount().max(BigDecimal.ZERO);
@@ -342,6 +377,9 @@ public class NonGstInvoiceService {
             data.put("gstAmount", BigDecimal.ZERO);
             data.put("grandTotal", invoice.getGrandTotal());
             data.put("totalAmount", invoice.getGrandTotal());
+            data.put("promoOfferId", invoice.getPromoOfferId());
+            data.put("promoCode", invoice.getPromoCode());
+            data.put("promoDiscountAmount", invoice.getPromoDiscountAmount());
             data.put("paidAmount", invoice.getPaidAmount());
             data.put("paymentStatus", invoice.getPaymentStatus());
             data.put("status", invoice.getStatus());
@@ -404,6 +442,9 @@ public class NonGstInvoiceService {
         data.put("gstAmount", invoice.getGstAmount());
         data.put("grandTotal", grandTotal);
         data.put("totalAmount", grandTotal);
+        data.put("promoOfferId", invoice.getPromoOfferId());
+        data.put("promoCode", invoice.getPromoCode());
+        data.put("promoDiscountAmount", invoice.getPromoDiscountAmount());
         data.put("paidAmount", paidAmount);
         data.put("receivedAmount", paidAmount);
         data.put("outstandingAmount", outstandingAmount);

@@ -633,7 +633,8 @@ public class PharmacyInventoryService {
                         movement.getBatch().getId(),
                         movement.getBatch().getBatchNumber(),
                         movement.getBatch().getExpiryDate(),
-                        Math.abs(movement.getDeltaQuantity())))
+                        Math.abs(movement.getDeltaQuantity()),
+                        movement.getProduct().getInventoryUnit()))
                 .toList();
     }
 
@@ -1110,6 +1111,14 @@ public class PharmacyInventoryService {
         item.put("batchNumber", batch.getBatchNumber());
         item.put("expiryDate", batch.getExpiryDate());
         item.put("availableQuantity", batch.getAvailableQuantity());
+        item.put("inventoryUnit", batch.getProduct().getInventoryUnit());
+        item.put("purchaseUnit", batch.getProduct().getPurchaseUnit());
+        item.put("unitsPerPurchaseUnit", batch.getProduct().getUnitsPerPurchaseUnit());
+        int unitsPerPurchaseUnit = batch.getProduct().getUnitsPerPurchaseUnit();
+        if (unitsPerPurchaseUnit > 1) {
+            item.put("fullPurchaseUnitQuantity", batch.getAvailableQuantity() / unitsPerPurchaseUnit);
+            item.put("looseInventoryUnitQuantity", batch.getAvailableQuantity() % unitsPerPurchaseUnit);
+        }
         item.put("purchasePrice", batch.getPurchasePrice());
         item.put("supplierReference", batch.getSupplierReference());
         item.put("saleable", batch.isSaleable());
@@ -1122,18 +1131,19 @@ public class PharmacyInventoryService {
                                                            PharmacyBatch verifiedBatch,
                                                            int verifiedQuantity,
                                                            boolean replayed) {
-        return Map.of(
-                "success", true,
-                "sourceBatchId", sourceBatch.getId(),
-                "sourceRemainingQuantity", sourceBatch.getAvailableQuantity(),
-                "batchId", verifiedBatch.getId(),
-                "productId", verifiedBatch.getProduct().getId(),
-                "batchNumber", verifiedBatch.getBatchNumber(),
-                "expiryDate", verifiedBatch.getExpiryDate(),
-                "availableQuantity", verifiedBatch.getAvailableQuantity(),
-                "verifiedQuantity", verifiedQuantity,
-                "idempotentReplay", replayed
-        );
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("sourceBatchId", sourceBatch.getId());
+        result.put("sourceRemainingQuantity", sourceBatch.getAvailableQuantity());
+        result.put("batchId", verifiedBatch.getId());
+        result.put("productId", verifiedBatch.getProduct().getId());
+        result.put("batchNumber", verifiedBatch.getBatchNumber());
+        result.put("expiryDate", verifiedBatch.getExpiryDate());
+        result.put("availableQuantity", verifiedBatch.getAvailableQuantity());
+        result.put("inventoryUnit", verifiedBatch.getProduct().getInventoryUnit());
+        result.put("verifiedQuantity", verifiedQuantity);
+        result.put("idempotentReplay", replayed);
+        return result;
     }
 
     private String hashVerificationRequest(Long sourceBatchId,
@@ -1159,6 +1169,7 @@ public class PharmacyInventoryService {
         item.put("batchNumber", movement.getBatch().getBatchNumber());
         item.put("movementType", movement.getMovementType());
         item.put("deltaQuantity", movement.getDeltaQuantity());
+        item.put("quantityUnit", movement.getProduct().getInventoryUnit());
         item.put("beforeQuantity", movement.getBeforeQuantity());
         item.put("afterQuantity", movement.getAfterQuantity());
         item.put("referenceType", movement.getReferenceType());
@@ -1175,6 +1186,7 @@ public class PharmacyInventoryService {
             item.put("productId", line.getBatch().getProduct().getId());
             item.put("productName", line.getBatch().getProduct().getName());
             item.put("batchNumber", line.getBatch().getBatchNumber());
+            item.put("quantityUnit", line.getBatch().getProduct().getInventoryUnit());
             item.put("beforeQuantity", line.getBeforeQuantity());
             item.put("countedQuantity", line.getCountedQuantity());
             item.put("deltaQuantity", line.getDeltaQuantity());
@@ -1191,18 +1203,19 @@ public class PharmacyInventoryService {
 
     private Map<String, Object> returnReleaseView(PharmacyBatch source, PharmacyBatch target,
                                                    int quantity, boolean replayed) {
-        return Map.of(
-                "success", true,
-                "sourceBatchId", source.getId(),
-                "sourceRemainingQuantity", source.getAvailableQuantity(),
-                "releasedBatchId", target.getId(),
-                "productId", target.getProduct().getId(),
-                "batchNumber", target.getBatchNumber(),
-                "expiryDate", target.getExpiryDate(),
-                "releasedQuantity", quantity,
-                "availableQuantity", target.getAvailableQuantity(),
-                "idempotentReplay", replayed
-        );
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("success", true);
+        result.put("sourceBatchId", source.getId());
+        result.put("sourceRemainingQuantity", source.getAvailableQuantity());
+        result.put("releasedBatchId", target.getId());
+        result.put("productId", target.getProduct().getId());
+        result.put("batchNumber", target.getBatchNumber());
+        result.put("expiryDate", target.getExpiryDate());
+        result.put("releasedQuantity", quantity);
+        result.put("availableQuantity", target.getAvailableQuantity());
+        result.put("inventoryUnit", target.getProduct().getInventoryUnit());
+        result.put("idempotentReplay", replayed);
+        return result;
     }
 
     private Map<String, Object> expiredDisposalView(PharmacyBatch batch, Product product,

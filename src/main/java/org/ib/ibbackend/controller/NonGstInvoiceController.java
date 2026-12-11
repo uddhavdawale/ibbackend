@@ -39,6 +39,9 @@ public class NonGstInvoiceController {
         response.put("success", true);
         response.put("invoiceNo", saved.getInvoiceNo());
         response.put("id", saved.getId());
+        response.put("promoOfferId", saved.getPromoOfferId());
+        response.put("promoCode", saved.getPromoCode());
+        response.put("promoDiscountAmount", saved.getPromoDiscountAmount());
         response.put("issuerType", saved.getIssuerType());
         response.put("issuerName", saved.getIssuerName());
         response.put("issuerGstin", saved.getIssuerGstin());

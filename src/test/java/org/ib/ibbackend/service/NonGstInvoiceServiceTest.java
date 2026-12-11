@@ -12,6 +12,7 @@ import org.ib.ibbackend.repository.NonGstInvoiceRepository;
 import org.ib.ibbackend.repository.ProductRepository;
 import org.ib.ibbackend.repository.UserRepository;
 import org.ib.ibbackend.service.InvoiceIdempotencyService;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Page;
@@ -37,6 +38,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.anyCollection;
 
 class NonGstInvoiceServiceTest {
 
@@ -156,6 +158,74 @@ class NonGstInvoiceServiceTest {
         request.setItems(List.of(item));
 
         assertThrows(ResponseStatusException.class, () -> service.createNonGstInvoice(request));
+    }
+
+    @Test
+    void appliesAndRecordsServerValidatedPromoPriceForNonGstInvoices() {
+        NonGstInvoiceRepository invoiceRepository = mock(NonGstInvoiceRepository.class);
+        ProductRepository productRepository = mock(ProductRepository.class);
+        UserRepository userRepository = mock(UserRepository.class);
+        PromotionOfferService promotionOfferService = mock(PromotionOfferService.class);
+        NonGstInvoiceService service = new NonGstInvoiceService(
+                invoiceRepository, productRepository, userRepository);
+        ReflectionTestUtils.setField(service, "promotionOfferService", promotionOfferService);
+
+        Tenant tenant = new Tenant();
+        tenant.setId(7);
+        User user = new User();
+        user.setId(22L);
+        user.setEmail("owner@example.com");
+        user.setTenant(tenant);
+        Product product = new Product();
+        product.setId(12L);
+        product.setName("Notebook");
+        product.setPrice(new BigDecimal("100.00"));
+        product.setQuantity(5);
+
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+        TenantContext.setCurrentTenant(7L);
+        when(userRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(user));
+        when(productRepository.findByIdAndTenantIdForUpdate(12L, 7L)).thenReturn(Optional.of(product));
+        when(invoiceRepository.save(any(NonGstInvoice.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        String code = "IBSAVE-ABCDEFG2";
+        when(promotionOfferService.reserveForInvoice(eq(7L), eq(code), anyCollection()))
+                .thenReturn(new PromotionOfferService.AppliedOffer(
+                        44L,
+                        code,
+                        12L,
+                        new BigDecimal("100.00"),
+                        new BigDecimal("10.00"),
+                        new BigDecimal("90.00")));
+
+        NonGstInvoiceRequestItem item = new NonGstInvoiceRequestItem();
+        item.setProductId(12L);
+        item.setPrice(new BigDecimal("100.00"));
+        item.setQty(2);
+        item.setGstRate(0);
+        item.setTaxAmount(BigDecimal.ZERO);
+        item.setCgst(BigDecimal.ZERO);
+        item.setSgst(BigDecimal.ZERO);
+        item.setIgst(BigDecimal.ZERO);
+        NonGstInvoiceRequest request = new NonGstInvoiceRequest();
+        request.setCustomerName("Walk-in Customer");
+        request.setCustomerPhone("0000000000");
+        request.setPaymentMethod("CASH");
+        request.setPaymentStatus("PENDING");
+        request.setStatus("PENDING");
+        request.setBillType("non-gst");
+        request.setIsGstInvoice(false);
+        request.setPromoCode(code);
+        request.setItems(List.of(item));
+
+        NonGstInvoice saved = service.createNonGstInvoice(request);
+
+        assertEquals(new BigDecimal("180.00"), saved.getGrandTotal());
+        assertEquals(44L, saved.getPromoOfferId());
+        assertEquals(code, saved.getPromoCode());
+        assertEquals(new BigDecimal("20.00"), saved.getPromoDiscountAmount());
+        assertEquals(new BigDecimal("90.00"), saved.getItems().get(0).getPrice());
+        verify(promotionOfferService).reserveForInvoice(eq(7L), eq(code), anyCollection());
     }
 
     @Test

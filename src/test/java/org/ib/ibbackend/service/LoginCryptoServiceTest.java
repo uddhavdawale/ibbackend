@@ -20,9 +20,48 @@ import java.security.spec.X509EncodedKeySpec;
 import java.util.Base64;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LoginCryptoServiceTest {
+
+    @Test
+    void validateLoginEnvelopeMetadataAcceptsTheActiveKeyAndSupportedScheme() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair pair = generator.generateKeyPair();
+        String privateKeyBase64 = Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded());
+        LoginCryptoService service = new LoginCryptoService(new ObjectMapper(), privateKeyBase64);
+
+        LoginRequest request = new LoginRequest();
+        request.setScheme("rsa-aes-gcm-v1");
+        request.setKeyId(service.getSensitiveDataKeyId());
+
+        assertThatCode(() -> service.validateLoginEnvelopeMetadata(request)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void validateLoginEnvelopeMetadataRejectsUnsupportedSchemesAndKeyIds() throws Exception {
+        KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        KeyPair pair = generator.generateKeyPair();
+        String privateKeyBase64 = Base64.getEncoder().encodeToString(pair.getPrivate().getEncoded());
+        LoginCryptoService service = new LoginCryptoService(new ObjectMapper(), privateKeyBase64);
+
+        LoginRequest request = new LoginRequest();
+        request.setKeyId(service.getSensitiveDataKeyId());
+        request.setScheme("unsupported-scheme");
+
+        assertThatThrownBy(() -> service.validateLoginEnvelopeMetadata(request))
+                .isInstanceOf(LoginCryptoService.InvalidLoginCryptoPayloadException.class)
+                .hasMessageContaining("Unsupported encrypted login scheme");
+
+        request.setScheme("rsa-aes-gcm-v1");
+        request.setKeyId("wrong-key");
+        assertThatThrownBy(() -> service.validateLoginEnvelopeMetadata(request))
+                .isInstanceOf(LoginCryptoService.InvalidLoginCryptoPayloadException.class)
+                .hasMessageContaining("key ID");
+    }
 
     @Test
     void defaultConstructorShouldAllowSpringStyleInstantiation() {

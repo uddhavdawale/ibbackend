@@ -42,6 +42,15 @@ public class Invoice {
     private BigDecimal gstAmount;
     private BigDecimal grandTotal;
 
+    @Column(name = "promo_offer_id")
+    private Long promoOfferId;
+
+    @Column(name = "promo_code", length = 32)
+    private String promoCode;
+
+    @Column(name = "promo_discount_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal promoDiscountAmount = BigDecimal.ZERO;
+
     @Column(name = "tax_pricing_mode", length = 16)
     private String taxPricingMode;
 
@@ -90,6 +99,9 @@ public class Invoice {
 
     @Column(name = "customer_email", length = 255)
     private String customerEmail;
+
+    @Column(name = "customer_gstin", length = 15)
+    private String customerGstin;
 
     @Column(name = "issuer_type", length = 32)
     private String issuerType;
@@ -157,6 +169,17 @@ public class Invoice {
     public BigDecimal getGrandTotal() { return grandTotal; }
     public void setGrandTotal(BigDecimal grandTotal) { this.grandTotal = grandTotal; }
 
+    public Long getPromoOfferId() { return promoOfferId; }
+    public void setPromoOfferId(Long promoOfferId) { this.promoOfferId = promoOfferId; }
+    public String getPromoCode() { return promoCode; }
+    public void setPromoCode(String promoCode) { this.promoCode = promoCode; }
+    public BigDecimal getPromoDiscountAmount() {
+        return promoDiscountAmount == null ? BigDecimal.ZERO : promoDiscountAmount;
+    }
+    public void setPromoDiscountAmount(BigDecimal promoDiscountAmount) {
+        this.promoDiscountAmount = promoDiscountAmount == null ? BigDecimal.ZERO : promoDiscountAmount;
+    }
+
     public String getTaxPricingMode() { return taxPricingMode; }
     public void setTaxPricingMode(String taxPricingMode) { this.taxPricingMode = taxPricingMode; }
 
@@ -211,6 +234,8 @@ public class Invoice {
 
     public String getCustomerEmail() { return customerEmail; }
     public void setCustomerEmail(String customerEmail) { this.customerEmail = customerEmail; }
+    public String getCustomerGstin() { return customerGstin; }
+    public void setCustomerGstin(String customerGstin) { this.customerGstin = customerGstin; }
 
     public String getIssuerType() { return issuerType; }
     public void setIssuerType(String issuerType) { this.issuerType = issuerType; }

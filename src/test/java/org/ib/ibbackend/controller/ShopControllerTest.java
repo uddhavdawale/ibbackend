@@ -60,7 +60,7 @@ class ShopControllerTest {
         when(tenantAssetService.availableTypes(tenant)).thenReturn(Set.of());
 
         controller.updateCurrentShop(
-                "Main Road", "Pune", "411001", null, null, null, null, null, null, null, null);
+                "Main Road", "Pune", "411001", null, null, null, null, null, null, null, null, null);
 
         assertEquals("Main Road", tenant.getAddress());
         assertEquals("Main Road", user.getAddress());
@@ -83,7 +83,7 @@ class ShopControllerTest {
         when(userRepository.findByEmail("owner@example.com")).thenReturn(Optional.of(user));
         when(tenantAssetService.availableTypes(tenant)).thenReturn(Set.of());
 
-        controller.updateCurrentShop(null, null, null, null, null, null, null, null, null, null, null);
+        controller.updateCurrentShop(null, null, null, null, null, null, null, null, null, null, null, null);
 
         verify(tenantRepository, never()).save(any(Tenant.class));
         verify(userRepository, never()).save(any(User.class));
@@ -101,7 +101,7 @@ class ShopControllerTest {
 
         assertThrows(AccessDeniedException.class,
                 () -> controller.updateCurrentShop(
-                        null, null, null, null, null, null, null, null, null, null, null));
+                        null, null, null, null, null, null, null, null, null, null, null, null));
         verify(tenantAssetService, never()).storeIfProvided(any(), any(), any(MultipartFile.class));
     }
 
@@ -121,7 +121,7 @@ class ShopControllerTest {
 
         Map<?, ?> responseShop = (Map<?, ?>) controller.updateCurrentShop(
                 null, null, null, "Maharashtra", "27abcde1234f1z5",
-                "0201234567", "billing@example.com", null, null, null, null)
+                "0201234567", null, "billing@example.com", null, null, null, null)
                 .getBody().get("shop");
 
         assertEquals("Maharashtra", tenant.getState());

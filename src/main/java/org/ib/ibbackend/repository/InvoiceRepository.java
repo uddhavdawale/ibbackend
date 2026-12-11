@@ -24,6 +24,15 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
     @Query("SELECT i FROM Invoice i WHERE i.tenant.id = :tenantId")
     Page<Invoice> findByTenantId(@Param("tenantId") Long tenantId, Pageable pageable);
 
+    @Query("SELECT i FROM Invoice i WHERE i.tenant.id = :tenantId " +
+            "AND i.date BETWEEN :fromDate AND :toDate AND i.status <> :excludedStatus")
+    Page<Invoice> findForGstr1ByTenantIdAndDateRange(
+            @Param("tenantId") Long tenantId,
+            @Param("fromDate") LocalDate fromDate,
+            @Param("toDate") LocalDate toDate,
+            @Param("excludedStatus") Invoice.InvoiceStatus excludedStatus,
+            Pageable pageable);
+
     @Query("SELECT i FROM Invoice i WHERE i.id = :id AND i.tenant.id = :tenantId")
     java.util.Optional<Invoice> findByIdAndTenantId(@Param("id") Long id, @Param("tenantId") Long tenantId);
 
@@ -37,6 +46,9 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
 
     @Query("SELECT COALESCE(SUM(i.grandTotal), 0) FROM Invoice i WHERE i.tenant.id = :tenantId")
     BigDecimal getTotalRevenueByTenantId(@Param("tenantId") Long tenantId);
+
+    @Query("SELECT COALESCE(SUM(i.gstAmount), 0) FROM Invoice i WHERE i.tenant.id = :tenantId")
+    BigDecimal getTotalGstAmountByTenantId(@Param("tenantId") Long tenantId);
 
     @Query("SELECT COALESCE(SUM(i.grandTotal), 0) FROM Invoice i " +
             "WHERE i.tenant.id = :tenantId AND i.status <> 'CANCELLED' " +

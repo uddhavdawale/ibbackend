@@ -29,6 +29,18 @@ public class PharmacyPurchaseOrderItem {
     @Column(name = "returned_quantity", nullable = false)
     private Integer returnedQuantity = 0;
 
+    @Column(name = "ordered_unit", nullable = false, length = 32)
+    private String orderedUnit = "unit";
+
+    @Column(name = "inventory_unit", nullable = false, length = 32)
+    private String inventoryUnit = "unit";
+
+    @Column(name = "units_per_order_unit", nullable = false)
+    private Integer unitsPerOrderUnit = 1;
+
+    @Column(name = "received_inventory_quantity", nullable = false)
+    private Integer receivedInventoryQuantity = 0;
+
     @Column(name = "unit_cost", nullable = false, precision = 12, scale = 2)
     private BigDecimal unitCost;
 
@@ -47,6 +59,16 @@ public class PharmacyPurchaseOrderItem {
     public void setReceivedQuantity(Integer receivedQuantity) { this.receivedQuantity = receivedQuantity; }
     public Integer getReturnedQuantity() { return returnedQuantity; }
     public void setReturnedQuantity(Integer returnedQuantity) { this.returnedQuantity = returnedQuantity; }
+    public String getOrderedUnit() { return orderedUnit; }
+    public void setOrderedUnit(String orderedUnit) { this.orderedUnit = orderedUnit; }
+    public String getInventoryUnit() { return inventoryUnit; }
+    public void setInventoryUnit(String inventoryUnit) { this.inventoryUnit = inventoryUnit; }
+    public Integer getUnitsPerOrderUnit() { return unitsPerOrderUnit; }
+    public void setUnitsPerOrderUnit(Integer unitsPerOrderUnit) { this.unitsPerOrderUnit = unitsPerOrderUnit; }
+    public Integer getReceivedInventoryQuantity() { return receivedInventoryQuantity; }
+    public void setReceivedInventoryQuantity(Integer receivedInventoryQuantity) {
+        this.receivedInventoryQuantity = receivedInventoryQuantity;
+    }
     public BigDecimal getUnitCost() { return unitCost; }
     public void setUnitCost(BigDecimal unitCost) { this.unitCost = unitCost; }
     public BigDecimal getTaxRate() { return taxRate; }

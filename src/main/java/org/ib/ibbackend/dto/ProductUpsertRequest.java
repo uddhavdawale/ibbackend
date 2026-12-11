@@ -12,6 +12,9 @@ public class ProductUpsertRequest {
     private BigDecimal price;
     private BigDecimal mrp;
     private String setSize;
+    private String inventoryUnit;
+    private String purchaseUnit;
+    private Integer unitsPerPurchaseUnit;
     private String poNumber;
     private Integer salesCount;
     private String category;
@@ -79,6 +82,30 @@ public class ProductUpsertRequest {
 
     public void setSetSize(String setSize) {
         this.setSize = setSize;
+    }
+
+    public String getInventoryUnit() {
+        return inventoryUnit;
+    }
+
+    public void setInventoryUnit(String inventoryUnit) {
+        this.inventoryUnit = inventoryUnit;
+    }
+
+    public String getPurchaseUnit() {
+        return purchaseUnit;
+    }
+
+    public void setPurchaseUnit(String purchaseUnit) {
+        this.purchaseUnit = purchaseUnit;
+    }
+
+    public Integer getUnitsPerPurchaseUnit() {
+        return unitsPerPurchaseUnit;
+    }
+
+    public void setUnitsPerPurchaseUnit(Integer unitsPerPurchaseUnit) {
+        this.unitsPerPurchaseUnit = unitsPerPurchaseUnit;
     }
 
     public String getPoNumber() {

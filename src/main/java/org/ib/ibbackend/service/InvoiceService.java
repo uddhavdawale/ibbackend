@@ -28,7 +28,7 @@ public class InvoiceService {
     @Autowired(required = false) private InventorySecurityService inventorySecurityService;
 
     public Invoice createInvoice(InvoiceRequest req) {
-        String invoiceNo = InvoiceNumberGenerator.generate();
+        String invoiceNo = InvoiceNumberGenerator.generateGstr1Compatible();
 
                 // 2-4. Rest unchanged...
                 for (InvoiceItem item : req.getItems()) {

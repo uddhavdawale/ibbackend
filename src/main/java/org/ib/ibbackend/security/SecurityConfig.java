@@ -4,6 +4,8 @@ import jakarta.servlet.DispatcherType;
 import org.ib.ibbackend.filter.JwtAuthFilter;
 import org.ib.ibbackend.filter.RequestContextFilter;
 import org.ib.ibbackend.filter.SimpleRateLimitFilter;
+import org.ib.ibbackend.filter.SensitiveFieldRequestFilter;
+import org.ib.ibbackend.service.SensitiveFieldEncryptionService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
@@ -44,6 +46,7 @@ public class SecurityConfig {
                            JwtAuthFilter jwtAuthFilter,
                            RequestContextFilter requestContextFilter,
                            SimpleRateLimitFilter simpleRateLimitFilter,
+                               SensitiveFieldEncryptionService sensitiveFieldEncryptionService,
                            AccessDeniedHandler accessDeniedHandler,
                            AuthenticationEntryPoint authenticationEntryPoint) throws Exception {
         log.info("Initializing security filter chain for stateless JWT authentication");
@@ -54,6 +57,7 @@ public class SecurityConfig {
             .addFilterBefore(requestContextFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(simpleRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterAfter(new SensitiveFieldRequestFilter(sensitiveFieldEncryptionService), JwtAuthFilter.class)
             .exceptionHandling(ex -> ex
                 .accessDeniedHandler(accessDeniedHandler)
                 .authenticationEntryPoint(authenticationEntryPoint)
@@ -70,6 +74,7 @@ public class SecurityConfig {
                                 "/api/login",
                                 "/login",
                                 "/api/auth/login",
+                                "/api/crypto/sensitive-fields/public-key",
                                 "/api/auth/password/forgot",
                                 "/api/auth/password/reset",
                                 "/api/auth/signup",

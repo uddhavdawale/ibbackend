@@ -46,6 +46,15 @@ public class Product {
     @Column(name = "set_size", length = 100)
     private String setSize = "1";
 
+    @Column(name = "inventory_unit", nullable = false, length = 32)
+    private String inventoryUnit = "unit";
+
+    @Column(name = "purchase_unit", nullable = false, length = 32)
+    private String purchaseUnit = "unit";
+
+    @Column(name = "units_per_purchase_unit", nullable = false)
+    private Integer unitsPerPurchaseUnit = 1;
+
     @Column(name = "po_number")
     private String poNumber;
 
@@ -167,6 +176,30 @@ public class Product {
 
     public void setSetSize(String setSize) {
         this.setSize = setSize;
+    }
+
+    public String getInventoryUnit() {
+        return inventoryUnit;
+    }
+
+    public void setInventoryUnit(String inventoryUnit) {
+        this.inventoryUnit = inventoryUnit;
+    }
+
+    public String getPurchaseUnit() {
+        return purchaseUnit;
+    }
+
+    public void setPurchaseUnit(String purchaseUnit) {
+        this.purchaseUnit = purchaseUnit;
+    }
+
+    public Integer getUnitsPerPurchaseUnit() {
+        return unitsPerPurchaseUnit;
+    }
+
+    public void setUnitsPerPurchaseUnit(Integer unitsPerPurchaseUnit) {
+        this.unitsPerPurchaseUnit = unitsPerPurchaseUnit;
     }
 
     public String getPoNumber() {

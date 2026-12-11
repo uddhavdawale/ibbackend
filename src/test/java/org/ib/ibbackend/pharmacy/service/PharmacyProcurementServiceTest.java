@@ -65,7 +65,6 @@ class PharmacyProcurementServiceTest {
         PharmacySupplier supplier = supplier(tenant);
         PharmacyPurchaseOrder order = order(tenant, supplier, product);
         PharmacyPurchaseOrderItem item = order.getItems().get(0);
-        PharmacyBatch batch = new PharmacyBatch();
         AtomicReference<PharmacyPurchaseReceipt> storedReceipt = new AtomicReference<>();
         authenticate(tenant, user);
         when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
@@ -105,6 +104,103 @@ class PharmacyProcurementServiceTest {
         verify(batches, times(1)).save(any(PharmacyBatch.class));
         verify(batchMovements, times(1)).save(any(PharmacyBatchMovement.class));
         verify(inventoryMovements, times(1)).save(any(InventoryMovement.class));
+    }
+
+    @Test
+    void receivingOneStripAddsItsConfiguredTabletCountToBatchStock() {
+        Tenant tenant = pharmacyTenant();
+        User user = inventoryManager(tenant);
+        Product product = product(tenant, 0);
+        product.setInventoryUnit("tablet");
+        product.setPurchaseUnit("strip");
+        product.setUnitsPerPurchaseUnit(12);
+        PharmacySupplier supplier = supplier(tenant);
+        PharmacyPurchaseOrder order = order(tenant, supplier, product);
+        PharmacyPurchaseOrderItem item = order.getItems().get(0);
+        item.setOrderedQuantity(1);
+        item.setOrderedUnit("strip");
+        item.setInventoryUnit("tablet");
+        item.setUnitsPerOrderUnit(12);
+        item.setUnitCost(new BigDecimal("120.00"));
+        AtomicReference<PharmacyBatch> storedBatch = new AtomicReference<>();
+        AtomicReference<PharmacyPurchaseReceipt> storedReceipt = new AtomicReference<>();
+        authenticate(tenant, user);
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(orders.findByIdAndTenantIdForUpdate(12L, 7L)).thenReturn(Optional.of(order));
+        when(receipts.findByTenantIdAndIdempotencyKey(7L, "strip-receipt"))
+                .thenAnswer(invocation -> Optional.ofNullable(storedReceipt.get()));
+        when(receipts.save(any(PharmacyPurchaseReceipt.class))).thenAnswer(invocation -> {
+            PharmacyPurchaseReceipt saved = invocation.getArgument(0);
+            saved.setId(41L);
+            storedReceipt.set(saved);
+            return saved;
+        });
+        when(products.findByIdAndTenantIdForUpdate(1L, 7L)).thenReturn(Optional.of(product));
+        when(batches.sumQuantityByTenantAndProduct(7L, 1L)).thenReturn(0L);
+        when(batches.findByTenantIdAndProductIdAndBatchNumber(7L, 1L, "LOT-STRIP"))
+                .thenReturn(Optional.empty());
+        when(batches.save(any(PharmacyBatch.class))).thenAnswer(invocation -> {
+            PharmacyBatch saved = invocation.getArgument(0);
+            saved.setId(31L);
+            storedBatch.set(saved);
+            return saved;
+        });
+        when(products.save(product)).thenReturn(product);
+
+        var request = new PharmacyPurchaseReceiveRequest(null, List.of(
+                new PharmacyPurchaseReceiveRequest.Item(
+                        item.getId(), "LOT-STRIP", LocalDate.now().plusDays(100), 1)));
+
+        var result = service.receivePurchase(12L, request, "strip-receipt");
+
+        assertEquals(12, product.getQuantity());
+        assertEquals(1, item.getReceivedQuantity());
+        assertEquals(12, item.getReceivedInventoryQuantity());
+        assertEquals("RECEIVED", order.getStatus());
+        assertEquals(12, storedBatch.get().getAvailableQuantity());
+        assertEquals(new BigDecimal("10.00"), storedBatch.get().getPurchasePrice());
+        assertEquals("strip", ((java.util.Map<?, ?>) ((List<?>) result.get("items")).get(0))
+                .get("quantityUnit"));
+        assertEquals(12, ((java.util.Map<?, ?>) ((List<?>) result.get("items")).get(0))
+                .get("inventoryQuantity"));
+        verify(batchMovements).save(argThat(movement -> movement.getDeltaQuantity() == 12));
+        verify(inventoryMovements).save(argThat(movement -> movement.getDeltaQty() == 12));
+    }
+
+    @Test
+    void purchaseOrderResponseIdentifiesConfiguredUnitAndConvertedStockQuantity() {
+        Tenant tenant = pharmacyTenant();
+        User user = inventoryManager(tenant);
+        Product product = product(tenant, 0);
+        product.setInventoryUnit("tablet");
+        product.setPurchaseUnit("strip");
+        product.setUnitsPerPurchaseUnit(12);
+        PharmacySupplier supplier = supplier(tenant);
+        authenticate(tenant, user);
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(orders.existsByTenantIdAndPurchaseOrderNumber(7L, "PO-UNITS")).thenReturn(false);
+        when(suppliers.findByIdAndTenantId(3L, 7L)).thenReturn(Optional.of(supplier));
+        when(products.findByIdAndTenantId(1L, 7L)).thenReturn(Optional.of(product));
+        when(orders.save(any(PharmacyPurchaseOrder.class))).thenAnswer(invocation -> {
+            PharmacyPurchaseOrder saved = invocation.getArgument(0);
+            saved.setId(12L);
+            saved.getItems().get(0).setId(22L);
+            return saved;
+        });
+
+        var result = service.createPurchaseOrder(new org.ib.ibbackend.pharmacy.dto.PharmacyPurchaseOrderRequest(
+                3L, "PO-UNITS", null, List.of(
+                new org.ib.ibbackend.pharmacy.dto.PharmacyPurchaseOrderRequest.Item(
+                        1L, 1, new BigDecimal("48.00"), null, "strip"))));
+
+        var item = (java.util.Map<?, ?>) ((List<?>) result.get("items")).get(0);
+        assertEquals(1, item.get("orderedQuantity"));
+        assertEquals("strip", item.get("orderedUnit"));
+        assertEquals(12, item.get("unitsPerOrderUnit"));
+        assertEquals(12, item.get("orderedInventoryQuantity"));
+        assertEquals("tablet", item.get("inventoryUnit"));
     }
 
     @Test
@@ -150,6 +246,67 @@ class PharmacyProcurementServiceTest {
     }
 
     @Test
+    void supplierReturnUsesInventoryUnitsForStripPricedPurchaseOrder() {
+        Tenant tenant = pharmacyTenant();
+        User user = inventoryManager(tenant);
+        Product product = product(tenant, 12);
+        product.setInventoryUnit("tablet");
+        product.setPurchaseUnit("strip");
+        product.setUnitsPerPurchaseUnit(12);
+        PharmacySupplier supplier = supplier(tenant);
+        PharmacyPurchaseOrder order = order(tenant, supplier, product);
+        order.setInvoiceAmount(new BigDecimal("48.00"));
+        PharmacyPurchaseOrderItem item = order.getItems().get(0);
+        item.setOrderedQuantity(1);
+        item.setReceivedQuantity(1);
+        item.setReceivedInventoryQuantity(12);
+        item.setOrderedUnit("strip");
+        item.setInventoryUnit("tablet");
+        item.setUnitsPerOrderUnit(12);
+        item.setUnitCost(new BigDecimal("48.00"));
+        PharmacyBatch batch = new PharmacyBatch();
+        batch.setId(31L);
+        batch.setTenant(tenant);
+        batch.setProduct(product);
+        batch.setBatchNumber("LOT-STRIP");
+        batch.setAvailableQuantity(12);
+        batch.setSaleable(true);
+        authenticate(tenant, user);
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
+        when(orders.findByIdAndTenantIdForUpdate(12L, 7L)).thenReturn(Optional.of(order));
+        when(returns.findByTenantIdAndIdempotencyKey(7L, "return-tablets"))
+                .thenReturn(Optional.empty());
+        when(receiptItems.sumInventoryQuantityByOrderItemAndBatch(22L, 31L)).thenReturn(12L);
+        when(returnItems.sumQuantityByOrderItemAndBatch(22L, 31L)).thenReturn(0L);
+        when(returnItems.sumCreditsByOrder(7L, 12L)).thenReturn(BigDecimal.ZERO, new BigDecimal("12.00"));
+        when(payments.sumPaymentsByOrder(7L, 12L)).thenReturn(BigDecimal.ZERO);
+        when(products.findByIdAndTenantIdForUpdate(1L, 7L)).thenReturn(Optional.of(product));
+        when(batches.sumQuantityByTenantAndProduct(7L, 1L)).thenReturn(12L);
+        when(batches.findByIdAndTenantIdForUpdate(31L, 7L)).thenReturn(Optional.of(batch));
+        when(products.save(product)).thenReturn(product);
+        when(batches.save(batch)).thenReturn(batch);
+        when(returns.save(any(PharmacySupplierReturn.class))).thenAnswer(invocation -> {
+            PharmacySupplierReturn saved = invocation.getArgument(0);
+            saved.setId(77L);
+            return saved;
+        });
+
+        var result = service.returnToSupplier(12L, new PharmacySupplierReturnRequest(
+                "CN-TABLETS", "Damaged tablets", List.of(
+                new PharmacySupplierReturnRequest.Item(22L, 31L, 3))), "return-tablets");
+
+        var returnedItem = (java.util.Map<?, ?>) ((List<?>) result.get("items")).get(0);
+        assertEquals(9, product.getQuantity());
+        assertEquals(9, batch.getAvailableQuantity());
+        assertEquals(3, item.getReturnedQuantity());
+        assertEquals("tablet", returnedItem.get("quantityUnit"));
+        assertEquals(3, returnedItem.get("quantity"));
+        assertEquals(new BigDecimal("12.00"), returnedItem.get("creditAmount"));
+        assertEquals(new BigDecimal("12.00"), result.get("creditAmount"));
+    }
+
+    @Test
     void supplierReturnRemovesTheSpecificBatchAndCreatesSupplierCredit() {
         Tenant tenant = pharmacyTenant();
         User user = inventoryManager(tenant);
@@ -172,7 +329,7 @@ class PharmacyProcurementServiceTest {
         when(users.findByEmail(user.getEmail())).thenReturn(Optional.of(user));
         when(orders.findByIdAndTenantIdForUpdate(12L, 7L)).thenReturn(Optional.of(order));
         when(returns.findByTenantIdAndIdempotencyKey(7L, "return-1")).thenReturn(Optional.empty());
-        when(receiptItems.sumQuantityByOrderItemAndBatch(22L, 31L)).thenReturn(8L);
+        when(receiptItems.sumInventoryQuantityByOrderItemAndBatch(22L, 31L)).thenReturn(8L);
         when(returnItems.sumQuantityByOrderItemAndBatch(22L, 31L)).thenReturn(0L);
         when(returnItems.sumCreditsByOrder(7L, 12L))
                 .thenReturn(BigDecimal.ZERO, new BigDecimal("5.25"));

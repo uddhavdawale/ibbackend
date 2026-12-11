@@ -324,6 +324,9 @@ public class LoginController {
         if (encryptedLoginOnly && !encrypted) {
             throw new LoginCryptoService.InvalidLoginCryptoPayloadException("Encrypted login payload is required");
         }
+        if (encrypted) {
+            loginCryptoService.validateLoginEnvelopeMetadata(request);
+        }
 
         LoginRequest normalized = loginCryptoService.resolveLoginRequest(request);
         if (encrypted) {

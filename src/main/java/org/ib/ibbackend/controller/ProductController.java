@@ -25,6 +25,7 @@ import org.springframework.security.access.AccessDeniedException;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Map;
+import java.util.List;
 
 @RestController
 @CrossOrigin(originPatterns  = "*")
@@ -90,6 +91,20 @@ public class ProductController {
         return ResponseEntity.ok(response);
     }
 
+    @GetMapping("/{id}")
+    public ResponseEntity<ProductResponse> getProductById(@PathVariable Long id) {
+        Long tenantId = TenantContext.getCurrentTenant();
+        if (tenantId == null) {
+            throw new AccessDeniedException("Access denied");
+        }
+
+        return productRepository.findByIdAndTenantId(id, tenantId)
+                .map(product -> ResponseEntity.ok(mapToResponse(
+                        product,
+                        hsnTaxRateService.ratesForProducts(List.of(product)))))
+                .orElseGet(() -> ResponseEntity.notFound().build());
+    }
+
     @GetMapping("/inventory-value")
     public ResponseEntity<InventoryValueResponse> getInventoryValue() {
         Long tenantId = TenantContext.getCurrentTenant();
@@ -120,7 +135,10 @@ public class ProductController {
                 tenantId,
                 product.getUploadedBy() != null ? product.getUploadedBy().getId() : null,
                 hsn != null ? rates.get(hsn) : null,
-                hsnTaxRateService.rateStatus(hsn, rates)
+                hsnTaxRateService.rateStatus(hsn, rates),
+                product.getInventoryUnit(),
+                product.getPurchaseUnit(),
+                product.getUnitsPerPurchaseUnit()
         );
     }
     @PostMapping
@@ -147,6 +165,9 @@ public class ProductController {
         entity.setPrice(product.getPrice());
         entity.setMrp(product.getMrp());
         entity.setSetSize(product.getSetSize());
+        if (hasUnitConfiguration(product)) {
+            applyUnitConfiguration(entity, product);
+        }
         entity.setPoNumber(product.getPoNumber());
         entity.setSalesCount(product.getSalesCount());
         entity.setCategory(product.getCategory());
@@ -215,7 +236,6 @@ public class ProductController {
         if (tenantId == null) {
             throw new AccessDeniedException("Access denied");
         }
-
         Product requestData = new Product();
         requestData.setName(product.getName());
         requestData.setSku(product.getSku());
@@ -225,6 +245,9 @@ public class ProductController {
         requestData.setPrice(product.getPrice());
         requestData.setMrp(product.getMrp());
         requestData.setSetSize(product.getSetSize());
+        if (hasUnitConfiguration(product)) {
+            applyUnitConfiguration(requestData, product);
+        }
         requestData.setPoNumber(product.getPoNumber());
         requestData.setSalesCount(product.getSalesCount());
         requestData.setCategory(product.getCategory());
@@ -245,6 +268,14 @@ public class ProductController {
                     Integer oldQty = existing.getQuantity();
                     int beforeQty = oldQty == null ? 0 : oldQty;
                     int targetQty = requestData.getQuantity() == null ? beforeQty : requestData.getQuantity();
+                    if (hasUnitConfiguration(product)
+                            && !sameUnit(existing.getInventoryUnit(), requestData.getInventoryUnit())
+                            && (beforeQty > 0 || pharmacyInventoryService.hasBatchHistory(tenantId, id))) {
+                        return ResponseEntity.badRequest().body(Map.of(
+                                "success", false,
+                                "message", "The inventory unit cannot change while stock or batch history exists"
+                        ));
+                    }
                     if (targetQty > beforeQty && pharmacyInventoryService.isPharmacyTenant(tenantId)) {
                         return ResponseEntity.badRequest().body(Map.of(
                                 "success", false,
@@ -259,6 +290,11 @@ public class ProductController {
                     existing.setMrp(requestData.getMrp() != null ? requestData.getMrp() : requestData.getPrice());
                     existing.setHsnSac(normalizeSku(requestData.getHsnSac()));
                     existing.setSetSize(requestData.getSetSize() == null || requestData.getSetSize().isBlank() ? "1" : requestData.getSetSize());
+                    if (hasUnitConfiguration(product)) {
+                        existing.setInventoryUnit(requestData.getInventoryUnit());
+                        existing.setPurchaseUnit(requestData.getPurchaseUnit());
+                        existing.setUnitsPerPurchaseUnit(requestData.getUnitsPerPurchaseUnit());
+                    }
                     existing.setPoNumber(requestData.getPoNumber());
                     if (requestData.getSalesCount() != null && requestData.getSalesCount() >= 0) {
                         existing.setSalesCount(requestData.getSalesCount());
@@ -295,6 +331,48 @@ public class ProductController {
         }
         String normalized = sku.trim();
         return normalized.isEmpty() ? null : normalized;
+    }
+
+    private boolean hasUnitConfiguration(ProductUpsertRequest request) {
+        return request.getInventoryUnit() != null
+                || request.getPurchaseUnit() != null
+                || request.getUnitsPerPurchaseUnit() != null;
+    }
+
+    private void applyUnitConfiguration(Product product, ProductUpsertRequest request) {
+        String inventoryUnit = normalizeUnit(request.getInventoryUnit());
+        String purchaseUnit = normalizeUnit(request.getPurchaseUnit());
+        Integer unitsPerPurchaseUnit = request.getUnitsPerPurchaseUnit();
+        if (inventoryUnit == null || purchaseUnit == null || unitsPerPurchaseUnit == null
+                || unitsPerPurchaseUnit <= 0 || unitsPerPurchaseUnit > 1_000_000
+                || (inventoryUnit.equalsIgnoreCase(purchaseUnit) && unitsPerPurchaseUnit != 1)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Specify valid inventoryUnit, purchaseUnit, and unitsPerPurchaseUnit values"
+            );
+        }
+        product.setInventoryUnit(inventoryUnit);
+        product.setPurchaseUnit(purchaseUnit);
+        product.setUnitsPerPurchaseUnit(unitsPerPurchaseUnit);
+    }
+
+    private String normalizeUnit(String value) {
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.trim();
+        if (normalized.isEmpty() || normalized.length() > 32) {
+            return null;
+        }
+        if (!normalized.chars().allMatch(character -> Character.isLetterOrDigit(character)
+                || character == ' ' || character == '.' || character == '_' || character == '-')) {
+            return null;
+        }
+        return normalized;
+    }
+
+    private boolean sameUnit(String first, String second) {
+        return first != null && second != null && first.equalsIgnoreCase(second);
     }
 
     private String resolveCatalogCode(Product product) {

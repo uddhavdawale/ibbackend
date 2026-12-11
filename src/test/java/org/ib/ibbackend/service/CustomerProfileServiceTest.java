@@ -28,6 +28,25 @@ import static org.mockito.Mockito.when;
 class CustomerProfileServiceTest {
 
     @Test
+    void shouldPersistCustomerDateOfBirthFromProfileRequest() {
+        CustomerProfileRepository customerProfileRepository = mock(CustomerProfileRepository.class);
+        InvoiceRepository invoiceRepository = mock(InvoiceRepository.class);
+        NonGstInvoiceRepository nonGstInvoiceRepository = mock(NonGstInvoiceRepository.class);
+        when(customerProfileRepository.save(any(CustomerProfile.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        CustomerProfileService service = new CustomerProfileService(
+                customerProfileRepository, invoiceRepository, nonGstInvoiceRepository);
+        CustomerProfileRequest request = new CustomerProfileRequest();
+        request.setTenantId(7L);
+        request.setCustomerName("Customer");
+        request.setDateOfBirth(LocalDate.of(1990, 1, 1));
+
+        CustomerProfile saved = service.createOrUpdateCustomer(request);
+
+        assertEquals(LocalDate.of(1990, 1, 1), saved.getDateOfBirth());
+    }
+
+    @Test
     void shouldUpsertCustomerFromInvoiceAndTrackDueBalance() {
         CustomerProfileRepository customerProfileRepository = mock(CustomerProfileRepository.class);
         InvoiceRepository invoiceRepository = mock(InvoiceRepository.class);

@@ -10,6 +10,7 @@ public class InvoiceRequest {
     private String customerPhone;
     private String customerAddress;
     private String receiptAddress;
+    private String customerGstin;
     private String customerState;
     private String paymentMethod;
     private String status;
@@ -30,6 +31,7 @@ public class InvoiceRequest {
     private BigDecimal subtotal;
     private BigDecimal gstAmount;
     private BigDecimal grandTotal;
+    private String promoCode;
     private List<InvoiceItem> items;
 
     // ✅ Jackson needs no-arg constructor
@@ -61,6 +63,9 @@ public class InvoiceRequest {
 
     public String getReceiptAddress() { return receiptAddress != null ? receiptAddress : customerAddress; }
     public void setReceiptAddress(String receiptAddress) { this.receiptAddress = receiptAddress; }
+
+    public String getCustomerGstin() { return customerGstin; }
+    public void setCustomerGstin(String customerGstin) { this.customerGstin = customerGstin; }
 
     public String getCustomerState() { return customerState; }
     public void setCustomerState(String customerState) { this.customerState = customerState; }
@@ -129,6 +134,9 @@ public class InvoiceRequest {
 
     public BigDecimal getGrandTotal() { return grandTotal; }
     public void setGrandTotal(BigDecimal grandTotal) { this.grandTotal = grandTotal; }
+
+    public String getPromoCode() { return promoCode; }
+    public void setPromoCode(String promoCode) { this.promoCode = promoCode; }
 
     public List<InvoiceItem> getItems() { return items; }
     public void setItems(List<InvoiceItem> items) { this.items = items; }

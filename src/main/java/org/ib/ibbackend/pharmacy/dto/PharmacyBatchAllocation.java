@@ -8,6 +8,7 @@ public record PharmacyBatchAllocation(
         Long batchId,
         String batchNumber,
         LocalDate expiryDate,
-        Integer quantity
+        Integer quantity,
+        String quantityUnit
 ) {
 }

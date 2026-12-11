@@ -85,6 +85,7 @@ public class UserController {
         payload.put("businessName", user.getBusinessName());
         payload.put("ownerName", user.getOwnerName());
         payload.put("phone", user.getPhone());
+        payload.put("dateOfBirth", user.getDateOfBirth());
         payload.put("role", user.getRole());
         payload.put("gstin", user.getGstin());
         payload.put("pan", user.getPan());

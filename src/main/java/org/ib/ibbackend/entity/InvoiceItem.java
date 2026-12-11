@@ -41,6 +41,9 @@ public class InvoiceItem {
     @Column(nullable = false)
     private Integer qty=1;
 
+    @Column(name = "quantity_unit", nullable = false, length = 32)
+    private String unit = "unit";
+
     // 👈 Calculated fields (stored for performance)
     @Column(name = "item_subtotal", precision = 10, scale = 2)
     private BigDecimal itemSubtotal;
@@ -176,6 +179,8 @@ public class InvoiceItem {
         this.qty = qty;
         calculateTotals();  // Recalculate on qty change
     }
+    public String getUnit() { return unit; }
+    public void setUnit(String unit) { this.unit = unit; }
     public Invoice getInvoice() { return invoice; }
     public void setInvoice(Invoice invoice) { this.invoice = invoice; }
 

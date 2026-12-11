@@ -39,6 +39,7 @@ public class PharmacyInventoryController {
                 "batchNumber", batch.getBatchNumber(),
                 "expiryDate", batch.getExpiryDate(),
                 "availableQuantity", batch.getAvailableQuantity(),
+                "inventoryUnit", batch.getProduct().getInventoryUnit(),
                 "idempotentReplay", receipt.replayed()
         );
         return ResponseEntity.ok().header("Idempotency-Replayed",

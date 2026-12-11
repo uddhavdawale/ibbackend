@@ -5,6 +5,7 @@ import org.ib.ibbackend.entity.RetailerStatus;
 import org.ib.ibbackend.entity.Tenant;
 import org.ib.ibbackend.entity.User;
 import org.ib.ibbackend.controller.RetailerAdminController;
+import org.ib.ibbackend.pharmacy.entity.StoreType;
 import org.ib.ibbackend.entity.Tenant;
 import org.ib.ibbackend.repository.AuditLogRepository;
 import org.ib.ibbackend.repository.TenantRepository;
@@ -54,6 +55,9 @@ class RetailerAdminServiceTest {
     retailer.setId(42L);
     retailer.setEmail("retailer@example.com");
     retailer.setRole("retailer");
+    Tenant tenant = new Tenant();
+    tenant.setStoreType(StoreType.PHARMACY);
+    retailer.setTenant(tenant);
 
     when(userRepository.findByEmail("platform-admin@example.com")).thenReturn(Optional.of(systemAdmin));
     when(retailerAdminService.listRetailersForPlatformAdmin(null, null, 0, 20))
@@ -67,6 +71,9 @@ class RetailerAdminServiceTest {
 
     assertEquals(200, response.getStatusCode().value());
     assertEquals(1L, response.getBody().get("totalItems"));
+    Map<?, ?> retailerSummary = (Map<?, ?>) ((List<?>) response.getBody().get("data")).get(0);
+    assertEquals("PHARMACY", retailerSummary.get("storeType"));
+    assertEquals("Pharmacy", retailerSummary.get("businessType"));
     verify(retailerAdminService).listRetailersForPlatformAdmin(null, null, 0, 20);
     }
 

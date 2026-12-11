@@ -125,6 +125,9 @@ public class InvoiceController {
     @Autowired
     private org.ib.ibbackend.service.InvoiceIdempotencyService invoiceIdempotencyService;
 
+    @Autowired(required = false)
+    private org.ib.ibbackend.service.PromotionOfferService promotionOfferService;
+
     @Autowired
     private org.ib.ibbackend.service.SellOrderAdjustmentSupport sellOrderAdjustmentSupport;
 
@@ -305,8 +308,14 @@ public class InvoiceController {
             }
         }
 
+        Long fallbackUserId = invoices.getContent().stream()
+                .anyMatch(invoice -> invoice.getUserId() == null)
+                ? resolveCurrentUserId()
+                : null;
         Page<Map<String, Object>> summaryPage = invoices.map(invoice -> {
-            hydrateInvoiceOwnership(invoice);
+            if (invoice.getUserId() == null && fallbackUserId != null) {
+                invoice.setUserId(fallbackUserId);
+            }
             Map<String, Object> summary = new HashMap<>();
             BigDecimal totalAmount = invoice.getGrandTotal() != null ? invoice.getGrandTotal() : BigDecimal.ZERO;
             BigDecimal paidAmount = invoice.getPaidAmount();
@@ -319,6 +328,7 @@ public class InvoiceController {
             summary.put("customerName", invoice.getCustomerName());
             summary.put("customerPhone", invoice.getCustomerPhone());
             summary.put("customerEmail", invoice.getCustomerEmail());
+            summary.put("customerGstin", invoice.getCustomerGstin());
             summary.put("customerAddress", invoice.getCustomerAddress());
             summary.put("placeOfSupplyState", invoice.getPlaceOfSupplyState());
             summary.put("issuerType", invoice.getIssuerType());
@@ -384,15 +394,24 @@ public class InvoiceController {
             return;
         }
         if (invoice.getUserId() == null && userRepository != null) {
-            String email = SecurityContextHolder.getContext().getAuthentication() != null
-                    ? SecurityContextHolder.getContext().getAuthentication().getName()
-                    : null;
-            if (email != null && !email.isBlank()) {
-                userRepository.findByEmail(email).ifPresent(user -> {
-                    invoice.setUserId(user.getId());
-                });
+            Long userId = resolveCurrentUserId();
+            if (userId != null) {
+                invoice.setUserId(userId);
             }
         }
+    }
+
+    private Long resolveCurrentUserId() {
+        if (userRepository == null) {
+            return null;
+        }
+        org.springframework.security.core.Authentication authentication =
+                SecurityContextHolder.getContext().getAuthentication();
+        String email = authentication == null ? null : authentication.getName();
+        if (email == null || email.isBlank()) {
+            return null;
+        }
+        return userRepository.findByEmail(email).map(User::getId).orElse(null);
     }
 
     @PostMapping
@@ -484,6 +503,7 @@ public class InvoiceController {
                         org.springframework.http.HttpStatus.BAD_REQUEST, "placeOfSupplyState is required");
             }
             boolean interState = isInterStateSupply(issuer.state(), issuer.gstin(), placeOfSupplyState);
+            String customerGstin = normalizeCustomerGstin(invoiceRequest.getCustomerGstin());
 
             Map<Long, Product> productsById = new LinkedHashMap<>();
             for (InvoiceItem submittedItem : invoiceRequest.getItems()) {
@@ -494,9 +514,20 @@ public class InvoiceController {
                                 "Product " + submittedItem.getProductId() + " not found for this tenant"));
                 productsById.put(submittedItem.getProductId(), product);
             }
+            org.ib.ibbackend.service.PromotionOfferService.AppliedOffer appliedOffer = null;
+            if (invoiceRequest.getPromoCode() != null && !invoiceRequest.getPromoCode().isBlank()) {
+                if (promotionOfferService == null) {
+                    throw new IllegalStateException("Promotion offer service is not configured");
+                }
+                appliedOffer = promotionOfferService.reserveForInvoice(
+                        tenantId,
+                        invoiceRequest.getPromoCode(),
+                        invoiceRequest.getItems().stream().map(InvoiceItem::getProductId).toList());
+            }
             Map<String, BigDecimal> ratesByHsn = hsnTaxRateService.ratesForProducts(productsById.values());
 
             List<InvoiceItem> invoiceItems = new java.util.ArrayList<>();
+            BigDecimal promoDiscountAmount = BigDecimal.ZERO;
             for (InvoiceItem submittedItem : invoiceRequest.getItems()) {
                 Product product = productsById.get(submittedItem.getProductId());
                 String productName = product.getName() == null ? "Product " + product.getId() : product.getName();
@@ -528,8 +559,16 @@ public class InvoiceController {
                             org.springframework.http.HttpStatus.BAD_REQUEST,
                             itemLabel + " has no valid catalogue price");
                 }
-                BigDecimal roundedCatalogPrice = (enteredPrice == null ? catalogPrice : enteredPrice)
-                        .setScale(2, RoundingMode.HALF_UP);
+                boolean promoEligibleItem = appliedOffer != null
+                        && appliedOffer.productId().equals(product.getId());
+                BigDecimal roundedCatalogPrice = promoEligibleItem
+                        ? appliedOffer.offerPrice()
+                        : (enteredPrice == null ? catalogPrice : enteredPrice)
+                                .setScale(2, RoundingMode.HALF_UP);
+                if (promoEligibleItem) {
+                    promoDiscountAmount = promoDiscountAmount.add(
+                            appliedOffer.discountAmount().multiply(BigDecimal.valueOf(submittedItem.getQty())));
+                }
                 if (roundedCatalogPrice.compareTo(BigDecimal.ZERO) <= 0) {
                     throw new org.springframework.web.server.ResponseStatusException(
                             org.springframework.http.HttpStatus.BAD_REQUEST,
@@ -585,6 +624,7 @@ public class InvoiceController {
                         gstRate,
                         taxableUnitPrice,
                         submittedItem.getQty());
+                item.setUnit(product.getInventoryUnit());
                 item.setEnteredPrice(roundedCatalogPrice);
                 item.setTaxPricingMode(itemPricingMode);
                 item.setCalculatedAmounts(taxableAmount, taxAmount, lineGross);
@@ -592,7 +632,7 @@ public class InvoiceController {
                 invoiceItems.add(item);
             }
 
-            String invoiceNo = InvoiceNumberGenerator.generate();
+            String invoiceNo = InvoiceNumberGenerator.generateGstr1Compatible();
 
             for (InvoiceItem item : invoiceItems) {
                 deductStockForSale(item, invoiceNo, tenantId);
@@ -637,9 +677,15 @@ public class InvoiceController {
             invoice.setPaidAmount(paidAmount);
             invoice.setTaxPricingMode(invoicePricingMode);
             invoice.setPlaceOfSupplyState(placeOfSupplyState);
+            invoice.setCustomerGstin(customerGstin);
             invoice.setCustomerAddress(sanitizeCustomerAddress(invoiceRequest.getCustomerAddress()));
             invoice.setPaymentStatus(resolvePaymentStatus(paidAmount, grandTotal));
             invoice.setStatus(resolveInvoiceStatus(invoice.getPaymentStatus()));
+            if (appliedOffer != null) {
+                invoice.setPromoOfferId(appliedOffer.id());
+                invoice.setPromoCode(appliedOffer.code());
+                invoice.setPromoDiscountAmount(promoDiscountAmount.setScale(2, RoundingMode.HALF_UP));
+            }
             invoice.setIssuerType(issuer.type());
             invoice.setIssuerName(issuer.name());
             invoice.setIssuerGstin(issuer.gstin());
@@ -713,6 +759,7 @@ public class InvoiceController {
                     org.springframework.http.HttpStatus.BAD_REQUEST,
                     "placeOfSupplyState must be a valid Indian state name or GST state code");
         }
+
         String sellerCode;
         if (sellerGstin != null && sellerGstin.matches(
                 "[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]")) {
@@ -731,6 +778,18 @@ public class InvoiceController {
                     "Seller state is not configured; cannot determine GST tax components");
         }
         return !sellerCode.equals(buyerCode);
+    }
+
+    private String normalizeCustomerGstin(String customerGstin) {
+        if (customerGstin == null || customerGstin.isBlank()) {
+            return null;
+        }
+        String normalized = customerGstin.trim().toUpperCase(Locale.ROOT);
+        if (!normalized.matches("[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]")) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "Customer GSTIN is invalid");
+        }
+        return normalized;
     }
 
     private String resolveGstStateCode(String state) {

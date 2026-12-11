@@ -202,5 +202,28 @@
                 </plugins>
             </build>
         </profile>
+        <profile>
+            <id>flyway-v56-repair</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.springframework.boot</groupId>
+                        <artifactId>spring-boot-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>repackage-v56-repair</id>
+                                <goals>
+                                    <goal>repackage</goal>
+                                </goals>
+                                <configuration>
+                                    <classifier>flyway-v56-repair</classifier>
+                                    <mainClass>org.ib.ibbackend.maintenance.FlywayV56RepairTool</mainClass>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
     </profiles>
 </project>

@@ -144,11 +144,27 @@ public class PharmacyProcurementService {
             }
             Product product = productRepository.findByIdAndTenantId(requestedItem.productId(), tenantId)
                     .orElseThrow(() -> notFound("Product not found: " + requestedItem.productId()));
+            String inventoryUnit = normalizeUnit(product.getInventoryUnit());
+            String purchaseUnit = normalizeUnit(product.getPurchaseUnit());
+            int unitsPerPurchaseUnit = product.getUnitsPerPurchaseUnit() == null
+                    ? 1 : product.getUnitsPerPurchaseUnit();
+            String orderedUnit = resolveOrderUnit(requestedItem.quantityUnit(), purchaseUnit, inventoryUnit);
+            int unitsPerOrderUnit = orderedUnit.equalsIgnoreCase(purchaseUnit)
+                    ? unitsPerPurchaseUnit : 1;
+            try {
+                Math.multiplyExact(requestedItem.quantity(), unitsPerOrderUnit);
+            } catch (ArithmeticException ex) {
+                throw badRequest("Ordered stock quantity exceeds the supported limit");
+            }
             PharmacyPurchaseOrderItem item = new PharmacyPurchaseOrderItem();
             item.setProduct(product);
             item.setOrderedQuantity(requestedItem.quantity());
             item.setReceivedQuantity(0);
             item.setReturnedQuantity(0);
+            item.setOrderedUnit(orderedUnit);
+            item.setInventoryUnit(inventoryUnit);
+            item.setUnitsPerOrderUnit(unitsPerOrderUnit);
+            item.setReceivedInventoryQuantity(0);
             item.setUnitCost(money(requestedItem.unitCost()));
             item.setTaxRate(requestedItem.taxRate() == null ? BigDecimal.ZERO : requestedItem.taxRate());
             order.addItem(item);
@@ -278,9 +294,15 @@ public class PharmacyProcurementService {
             int beforeProduct = product.getQuantity() == null ? 0 : product.getQuantity();
             int afterBatch;
             int afterProduct;
+            int receivedInventoryQuantity;
+            int afterReceivedInventoryQuantity;
             try {
-                afterBatch = Math.addExact(beforeBatch, requested.quantity());
-                afterProduct = Math.addExact(beforeProduct, requested.quantity());
+                receivedInventoryQuantity = Math.multiplyExact(
+                        requested.quantity(), orderItem.getUnitsPerOrderUnit());
+                afterBatch = Math.addExact(beforeBatch, receivedInventoryQuantity);
+                afterProduct = Math.addExact(beforeProduct, receivedInventoryQuantity);
+                afterReceivedInventoryQuantity = Math.addExact(
+                        orderItem.getReceivedInventoryQuantity(), receivedInventoryQuantity);
             } catch (ArithmeticException ex) {
                 throw conflict("Stock quantity limit exceeded");
             }
@@ -292,7 +314,7 @@ public class PharmacyProcurementService {
             batch.setLegacyBatch(false);
             batch.setAvailableQuantity(afterBatch);
             batch.setPurchasePrice(weightedPurchasePrice(batch.getPurchasePrice(), beforeBatch,
-                    orderItem.getUnitCost(), requested.quantity(), afterBatch));
+                    inventoryUnitCost(orderItem), receivedInventoryQuantity, afterBatch));
             if (newBatch) {
                 batch.setSupplierReference(order.getPurchaseOrderNumber());
             }
@@ -300,16 +322,18 @@ public class PharmacyProcurementService {
             product.setQuantity(afterProduct);
             productRepository.save(product);
             orderItem.setReceivedQuantity(orderItem.getReceivedQuantity() + requested.quantity());
+            orderItem.setReceivedInventoryQuantity(afterReceivedInventoryQuantity);
             PharmacyPurchaseReceiptItem receiptItem = new PharmacyPurchaseReceiptItem();
             receiptItem.setPurchaseOrderItem(orderItem);
             receiptItem.setBatch(batch);
             receiptItem.setQuantity(requested.quantity());
+            receiptItem.setInventoryQuantity(receivedInventoryQuantity);
             receipt.addItem(receiptItem);
-            recordBatchMovement(tenantId, product, batch, user, "RECEIPT", requested.quantity(),
+            recordBatchMovement(tenantId, product, batch, user, "RECEIPT", receivedInventoryQuantity,
                     beforeBatch, afterBatch, "PURCHASE_RECEIPT", receipt.getGrnNumber(),
                     "Supplier purchase order " + order.getPurchaseOrderNumber() + " received");
             recordInventoryMovement(product, user, InventoryMovement.MovementType.RECEIPT,
-                    requested.quantity(), beforeProduct, afterProduct, "PURCHASE_RECEIPT",
+                    receivedInventoryQuantity, beforeProduct, afterProduct, "PURCHASE_RECEIPT",
                     receipt.getGrnNumber(), "Supplier purchase order " + order.getPurchaseOrderNumber() + " received");
         }
         receipt = receiptRepository.save(receipt);
@@ -446,7 +470,7 @@ public class PharmacyProcurementService {
             if (item == null) {
                 throw badRequest("Purchase order item does not belong to this order");
             }
-            long receivedFromBatch = receiptItemRepository.sumQuantityByOrderItemAndBatch(
+            long receivedFromBatch = receiptItemRepository.sumInventoryQuantityByOrderItemAndBatch(
                     item.getId(), requested.batchId());
             long alreadyReturned = returnItemRepository.sumQuantityByOrderItemAndBatch(
                     item.getId(), requested.batchId());
@@ -576,8 +600,41 @@ public class PharmacyProcurementService {
 
     private BigDecimal creditFor(PharmacyPurchaseOrderItem item, int quantity) {
         BigDecimal factor = BigDecimal.ONE.add(item.getTaxRate().movePointLeft(2));
-        return item.getUnitCost().multiply(factor).multiply(BigDecimal.valueOf(quantity))
+        return item.getUnitCost().multiply(BigDecimal.valueOf(quantity))
+                .divide(BigDecimal.valueOf(item.getUnitsPerOrderUnit()), 8, RoundingMode.HALF_UP)
+                .multiply(factor)
                 .setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private BigDecimal inventoryUnitCost(PharmacyPurchaseOrderItem item) {
+        return item.getUnitCost().divide(BigDecimal.valueOf(item.getUnitsPerOrderUnit()),
+                2, RoundingMode.HALF_UP);
+    }
+
+    private String resolveOrderUnit(String requestedUnit, String purchaseUnit, String inventoryUnit) {
+        if (purchaseUnit == null || inventoryUnit == null) {
+            throw badRequest("Product inventory and purchase units are not configured");
+        }
+        String normalized = requestedUnit == null || requestedUnit.isBlank()
+                ? purchaseUnit : normalizeUnit(requestedUnit);
+        if (normalized == null) {
+            throw badRequest("Purchase quantity unit must contain 1 to 32 characters");
+        }
+        if (normalized.equalsIgnoreCase(purchaseUnit)) {
+            return purchaseUnit;
+        }
+        if (normalized.equalsIgnoreCase(inventoryUnit)) {
+            return inventoryUnit;
+        }
+        throw badRequest("Purchase quantity unit must match the product purchase or inventory unit");
+    }
+
+    private String normalizeUnit(String value) {
+        if (value == null) {
+            return null;
+        }
+        String normalized = value.trim();
+        return normalized.isEmpty() || normalized.length() > 32 ? null : normalized;
     }
 
     private void recordBatchMovement(Long tenantId, Product product, PharmacyBatch batch, User user,
@@ -635,9 +692,18 @@ public class PharmacyProcurementService {
             itemView.put("productName", item.getProduct().getName());
             itemView.put("sku", item.getProduct().getSku());
             itemView.put("orderedQuantity", item.getOrderedQuantity());
+            itemView.put("orderedUnit", item.getOrderedUnit());
+            itemView.put("unitsPerOrderUnit", item.getUnitsPerOrderUnit());
+            itemView.put("orderedInventoryQuantity",
+                    Math.multiplyExact(item.getOrderedQuantity(), item.getUnitsPerOrderUnit()));
+            itemView.put("inventoryUnit", item.getInventoryUnit());
             itemView.put("receivedQuantity", item.getReceivedQuantity());
+            itemView.put("receivedQuantityUnit", item.getOrderedUnit());
+            itemView.put("receivedInventoryQuantity", item.getReceivedInventoryQuantity());
             itemView.put("returnedQuantity", item.getReturnedQuantity());
+            itemView.put("returnedQuantityUnit", item.getInventoryUnit());
             itemView.put("unitCost", item.getUnitCost());
+            itemView.put("unitCostUnit", item.getOrderedUnit());
             itemView.put("taxRate", item.getTaxRate());
             return itemView;
         }).toList());
@@ -712,6 +778,9 @@ public class PharmacyProcurementService {
             itemView.put("batchNumber", item.getBatch().getBatchNumber());
             itemView.put("expiryDate", item.getBatch().getExpiryDate());
             itemView.put("quantity", item.getQuantity());
+            itemView.put("quantityUnit", item.getPurchaseOrderItem().getOrderedUnit());
+            itemView.put("inventoryQuantity", item.getInventoryQuantity());
+            itemView.put("inventoryUnit", item.getPurchaseOrderItem().getInventoryUnit());
             return itemView;
         }).toList());
         return view;
@@ -741,6 +810,7 @@ public class PharmacyProcurementService {
                 "batchId", item.getBatch().getId(),
                 "batchNumber", item.getBatch().getBatchNumber(),
                 "quantity", item.getQuantity(),
+                "quantityUnit", item.getPurchaseOrderItem().getInventoryUnit(),
                 "creditAmount", item.getCreditAmount())).toList());
         view.put("creditAmount", supplierReturn.getItems().stream()
                 .map(PharmacySupplierReturnItem::getCreditAmount)

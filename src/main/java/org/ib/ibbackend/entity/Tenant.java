@@ -3,6 +3,7 @@ package org.ib.ibbackend.entity;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.ib.ibbackend.pharmacy.entity.StoreType;
+import org.ib.ibbackend.retail.entity.RetailBusinessCategory;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.FetchType;
@@ -39,6 +40,10 @@ public class Tenant {
     @Column(name = "store_type", nullable = false, length = 16)
     private StoreType storeType = StoreType.RETAIL;
 
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "retail_business_category", length = 24)
+    private RetailBusinessCategory retailBusinessCategory;
+
     @JsonIgnore
     @Column(length = 100)
     private String state;
@@ -70,6 +75,14 @@ public class Tenant {
 
     public void setStoreType(StoreType storeType) {
         this.storeType = storeType == null ? StoreType.RETAIL : storeType;
+    }
+
+    public RetailBusinessCategory getRetailBusinessCategory() {
+        return retailBusinessCategory;
+    }
+
+    public void setRetailBusinessCategory(RetailBusinessCategory retailBusinessCategory) {
+        this.retailBusinessCategory = retailBusinessCategory;
     }
 
     public int getId() {

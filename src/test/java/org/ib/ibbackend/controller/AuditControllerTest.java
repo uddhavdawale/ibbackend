@@ -83,6 +83,10 @@ class AuditControllerTest {
         assertThat(response.getBody()).containsEntry("totalItems", 26L);
         assertThat(response.getBody()).containsEntry("content", response.getBody().get("items"));
         assertThat((List<?>) response.getBody().get("items")).hasSize(1);
+        Map<?, ?> event = (Map<?, ?>) ((List<?>) response.getBody().get("items")).get(0);
+        assertThat(event.get("actor_name")).isEqualTo("Vaishali Patil");
+        assertThat(event.get("actor_role")).isEqualTo("store_admin");
+        assertThat(event.get("detail")).isNull();
         assertThat(((Map<?, ?>) response.getBody().get("pagination")).get("totalPages")).isEqualTo(2);
 
         verify(auditLogService).success(eq("AUDIT_REPORT_VIEW"), eq("/api/audit/events"), anyString());
@@ -214,6 +218,7 @@ class AuditControllerTest {
         User user = new User();
         user.setId(id);
         user.setEmail(email);
+        user.setOwnerName("Vaishali Patil");
         user.setRole(role);
         user.setTenant(tenant);
         return user;

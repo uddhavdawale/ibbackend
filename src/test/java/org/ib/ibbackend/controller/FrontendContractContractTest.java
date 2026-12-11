@@ -234,7 +234,7 @@ class FrontendContractContractTest {
         assertThat(saved.getPaidAmount()).isEqualByComparingTo("105.00");
         assertThat(saved.getPaymentStatus()).isEqualTo(Invoice.PaymentStatus.PAID);
         assertThat(saved.getStatus()).isEqualTo(Invoice.InvoiceStatus.PAID);
-        assertThat(saved.getInvoiceNo()).matches("INV-\\d{12}-\\d{4}");
+        assertThat(saved.getInvoiceNo()).matches("INV[0-9]{6}[A-Z0-9]{7}");
     }
 
     @Test

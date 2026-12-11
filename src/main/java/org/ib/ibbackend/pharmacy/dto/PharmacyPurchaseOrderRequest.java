@@ -17,7 +17,11 @@ public record PharmacyPurchaseOrderRequest(
             @NotNull @Positive Integer quantity,
             @NotNull @DecimalMin("0.00") @Digits(integer = 10, fraction = 2) BigDecimal unitCost,
             @DecimalMin("0.00") @DecimalMax("100.00")
-            @Digits(integer = 3, fraction = 2) BigDecimal taxRate
+            @Digits(integer = 3, fraction = 2) BigDecimal taxRate,
+            @Size(max = 32) String quantityUnit
     ) {
+        public Item(Long productId, Integer quantity, BigDecimal unitCost, BigDecimal taxRate) {
+            this(productId, quantity, unitCost, taxRate, null);
+        }
     }
 }

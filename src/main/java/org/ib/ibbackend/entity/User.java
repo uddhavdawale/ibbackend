@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import lombok.Data;
 
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 
  enum Role {
     USER, STORE_ADMIN
@@ -38,6 +39,8 @@ public class User {
     private String passwordHash;  // Secure password hash (Argon2id)
 
     private String phone;
+    @Column(name = "date_of_birth")
+    private LocalDate dateOfBirth;
     private String gstin;  // Retailer
     private String pan;    // CA Partner
 
@@ -114,6 +117,9 @@ public class User {
 
     public String getPhone() { return phone; }
     public void setPhone(String phone) { this.phone = phone; }
+
+    public LocalDate getDateOfBirth() { return dateOfBirth; }
+    public void setDateOfBirth(LocalDate dateOfBirth) { this.dateOfBirth = dateOfBirth; }
 
     public String getGstin() { return gstin; }
     public void setGstin(String gstin) { this.gstin = gstin; }

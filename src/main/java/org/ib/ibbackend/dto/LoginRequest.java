@@ -25,6 +25,12 @@ public class LoginRequest {
     @JsonProperty("iv")
     private String iv;
 
+    @JsonProperty("scheme")
+    private String scheme;
+
+    @JsonProperty("keyId")
+    private String keyId;
+
     public LoginRequest() {
     }
 
@@ -46,4 +52,10 @@ public class LoginRequest {
 
     public String getIv() { return iv; }
     public void setIv(String iv) { this.iv = iv; }
+
+    public String getScheme() { return scheme; }
+    public void setScheme(String scheme) { this.scheme = scheme; }
+
+    public String getKeyId() { return keyId; }
+    public void setKeyId(String keyId) { this.keyId = keyId; }
 }

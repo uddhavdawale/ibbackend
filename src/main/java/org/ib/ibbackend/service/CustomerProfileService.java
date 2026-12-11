@@ -65,6 +65,12 @@ public class CustomerProfileService {
         customer.setAddress(request.getAddress() == null || request.getAddress().isBlank() ? customer.getAddress() : request.getAddress());
         customer.setGstNumber(request.getGstNumber() == null || request.getGstNumber().isBlank() ? customer.getGstNumber() : request.getGstNumber());
         customer.setPhone(phone == null || phone.isBlank() ? customer.getPhone() : phone);
+        if (request.getDateOfBirth() != null) {
+            if (request.getDateOfBirth().isAfter(LocalDate.now())) {
+                throw new IllegalArgumentException("Date of birth cannot be in the future");
+            }
+            customer.setDateOfBirth(request.getDateOfBirth());
+        }
         customer.setEmail(email == null || email.isBlank() ? customer.getEmail() : email);
 
         return customerProfileRepository.save(customer);
@@ -351,6 +357,12 @@ public class CustomerProfileService {
             if (phone != null) {
                 customer.setPhone(phone);
             }
+        }
+        if (request.getDateOfBirth() != null) {
+            if (request.getDateOfBirth().isAfter(LocalDate.now())) {
+                throw new IllegalArgumentException("Date of birth cannot be in the future");
+            }
+            customer.setDateOfBirth(request.getDateOfBirth());
         }
         if (request.getEmail() != null && !request.getEmail().isBlank()) {
             customer.setEmail(normalizeEmail(request.getEmail()));

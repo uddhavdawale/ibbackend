@@ -16,6 +16,7 @@ import org.ib.ibbackend.repository.TenantRepository;
 import org.ib.ibbackend.service.HsnTaxRateService;
 import org.ib.ibbackend.service.InvoiceIdempotencyService;
 import org.ib.ibbackend.service.PaymentCollectionService;
+import org.ib.ibbackend.service.PromotionOfferService;
 import org.ib.ibbackend.pharmacy.service.PharmacyInventoryService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -81,6 +82,17 @@ class InvoiceTaxCalculationTest {
     }
 
     @Test
+    void invoiceLineSnapshotsTheConfiguredInventoryUnitForLooseTabletSales() {
+        Invoice saved = createInvoice("exclusive", "exclusive", true, "27", "27", "tablet", 3);
+        InvoiceItem item = saved.getItems().get(0);
+
+        assertThat(item.getQty()).isEqualTo(3);
+        assertThat(item.getUnit()).isEqualTo("tablet");
+        assertThat(item.getItemSubtotal()).isEqualByComparingTo("300.00");
+        assertThat(saved.getGrandTotal()).isEqualByComparingTo("354.00");
+    }
+
+    @Test
     void assignsIgstForInterStateSupply() {
         Invoice saved = createInvoice("exclusive", "exclusive", true, "29");
         InvoiceItem item = saved.getItems().get(0);
@@ -133,6 +145,56 @@ class InvoiceTaxCalculationTest {
                     assertThat(responseError.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
                     assertThat(responseError.getReason()).contains("invalid GST state code");
                 });
+    }
+
+    @Test
+    void storesNormalizedBuyerGstinOnTheInvoiceSnapshot() {
+        Invoice saved = createInvoice(
+                "exclusive", "exclusive", true, "27", "27", "unit", 1,
+                null, null, "27abcde1234f1z5");
+
+        assertThat(saved.getCustomerGstin()).isEqualTo("27ABCDE1234F1Z5");
+        assertThat(saved.getInvoiceNo()).matches("INV[0-9]{6}[A-Z0-9]{7}");
+    }
+
+    @Test
+    void rejectsMalformedBuyerGstin() {
+        assertThatThrownBy(() -> createInvoice(
+                "exclusive", "exclusive", true, "27", "27", "unit", 1,
+                null, null, "NOT-A-GSTIN"))
+                .isInstanceOf(ResponseStatusException.class)
+                .satisfies(error -> {
+                    ResponseStatusException responseError = (ResponseStatusException) error;
+                    assertThat(responseError.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+                    assertThat(responseError.getReason()).contains("Customer GSTIN is invalid");
+                });
+    }
+
+    @Test
+    void appliesAndRecordsServerValidatedPromoPriceForGstInvoices() {
+        String code = "IBSAVE-ABCDEFG2";
+        PromotionOfferService promotionOfferService = mock(PromotionOfferService.class);
+        when(promotionOfferService.reserveForInvoice(eq(7L), eq(code), anyCollection()))
+                .thenReturn(new PromotionOfferService.AppliedOffer(
+                        44L,
+                        code,
+                        10L,
+                        new BigDecimal("100.00"),
+                        new BigDecimal("10.00"),
+                        new BigDecimal("90.00")));
+
+        Invoice saved = createInvoice(
+                "exclusive", "exclusive", true, "27", "27", "unit", 2,
+                promotionOfferService, code);
+
+        assertThat(saved.getItems().get(0).getEnteredPrice()).isEqualByComparingTo("90.00");
+        assertThat(saved.getSubtotal()).isEqualByComparingTo("180.00");
+        assertThat(saved.getGstAmount()).isEqualByComparingTo("32.40");
+        assertThat(saved.getGrandTotal()).isEqualByComparingTo("212.40");
+        assertThat(saved.getPromoOfferId()).isEqualTo(44L);
+        assertThat(saved.getPromoCode()).isEqualTo(code);
+        assertThat(saved.getPromoDiscountAmount()).isEqualByComparingTo("20.00");
+        verify(promotionOfferService).reserveForInvoice(eq(7L), eq(code), anyCollection());
     }
 
     @Test
@@ -192,6 +254,47 @@ class InvoiceTaxCalculationTest {
             boolean includeRate,
             String placeOfSupplyState,
             String sellerStateCode) {
+        return createInvoice(invoiceMode, itemMode, includeRate, placeOfSupplyState,
+                sellerStateCode, "unit", 1);
+    }
+
+    private Invoice createInvoice(
+            String invoiceMode,
+            String itemMode,
+            boolean includeRate,
+            String placeOfSupplyState,
+            String sellerStateCode,
+            String inventoryUnit,
+            int quantity) {
+        return createInvoice(invoiceMode, itemMode, includeRate, placeOfSupplyState,
+                sellerStateCode, inventoryUnit, quantity, null, null);
+    }
+
+    private Invoice createInvoice(
+            String invoiceMode,
+            String itemMode,
+            boolean includeRate,
+            String placeOfSupplyState,
+            String sellerStateCode,
+            String inventoryUnit,
+            int quantity,
+            PromotionOfferService promotionOfferService,
+            String promoCode) {
+        return createInvoice(invoiceMode, itemMode, includeRate, placeOfSupplyState, sellerStateCode,
+                inventoryUnit, quantity, promotionOfferService, promoCode, null);
+    }
+
+    private Invoice createInvoice(
+            String invoiceMode,
+            String itemMode,
+            boolean includeRate,
+            String placeOfSupplyState,
+            String sellerStateCode,
+            String inventoryUnit,
+            int quantity,
+            PromotionOfferService promotionOfferService,
+            String promoCode,
+            String customerGstin) {
         TenantContext.setCurrentTenant(7L);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
@@ -209,6 +312,9 @@ class InvoiceTaxCalculationTest {
         ReflectionTestUtils.setField(controller, "pharmacyInventoryService", mock(PharmacyInventoryService.class));
         ReflectionTestUtils.setField(controller, "paymentCollectionService", mock(PaymentCollectionService.class));
         ReflectionTestUtils.setField(controller, "hsnTaxRateService", new HsnTaxRateService(rateRepository));
+        if (promotionOfferService != null) {
+            ReflectionTestUtils.setField(controller, "promotionOfferService", promotionOfferService);
+        }
 
         Tenant tenant = new Tenant();
         tenant.setId(7);
@@ -228,6 +334,7 @@ class InvoiceTaxCalculationTest {
         product.setHsnSac("1234");
         product.setPrice(new BigDecimal("100.00"));
         product.setQuantity(5);
+        product.setInventoryUnit(inventoryUnit);
         product.setTenant(tenant);
         when(productRepository.findByIdAndTenantIdForUpdate(10L, 7L)).thenReturn(Optional.of(product));
         when(invoiceRepository.save(any(Invoice.class))).thenAnswer(invocation -> invocation.getArgument(0));
@@ -246,13 +353,15 @@ class InvoiceTaxCalculationTest {
         request.setStatus("PENDING");
         request.setTaxPricingMode(invoiceMode);
         request.setPlaceOfSupplyState(placeOfSupplyState);
+        request.setCustomerGstin(customerGstin);
+        request.setPromoCode(promoCode);
         InvoiceItem submittedItem = new InvoiceItem();
         submittedItem.setProductId(10L);
         submittedItem.setHsn("1234");
         submittedItem.setPrice(new BigDecimal("84.75"));
         submittedItem.setEnteredPrice(new BigDecimal("100.00"));
         submittedItem.setGstRate(new BigDecimal("1"));
-        submittedItem.setQty(1);
+        submittedItem.setQty(quantity);
         submittedItem.setTaxPricingMode(itemMode);
         submittedItem.setTaxableAmount(new BigDecimal("1.00"));
         submittedItem.setTaxAmount(new BigDecimal("1.00"));

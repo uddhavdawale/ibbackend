@@ -55,6 +55,9 @@ public class NonGstInvoiceItem {
     @Column(name = "qty", nullable = false)
     private Integer qty = 1;
 
+    @Column(name = "quantity_unit", nullable = false, length = 32)
+    private String unit = "unit";
+
     @Column(name = "item_subtotal", nullable = false, precision = 12, scale = 2)
     private BigDecimal itemSubtotal = BigDecimal.ZERO;
 
@@ -171,6 +174,14 @@ public class NonGstInvoiceItem {
 
     public void setQty(Integer qty) {
         this.qty = qty;
+    }
+
+    public String getUnit() {
+        return unit;
+    }
+
+    public void setUnit(String unit) {
+        this.unit = unit;
     }
 
     public BigDecimal getItemSubtotal() {

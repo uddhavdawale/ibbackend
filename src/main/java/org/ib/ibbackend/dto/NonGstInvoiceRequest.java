@@ -23,6 +23,7 @@ public class NonGstInvoiceRequest {
     private BigDecimal balanceAmount;
     private BigDecimal currentBalance;
     private BigDecimal totalAmount;
+    private String promoCode;
     private List<NonGstInvoiceRequestItem> items = new ArrayList<>();
 
     public String getCustomerName() {
@@ -163,6 +164,14 @@ public class NonGstInvoiceRequest {
 
     public void setTotalAmount(BigDecimal totalAmount) {
         this.totalAmount = totalAmount;
+    }
+
+    public String getPromoCode() {
+        return promoCode;
+    }
+
+    public void setPromoCode(String promoCode) {
+        this.promoCode = promoCode;
     }
 
     public List<NonGstInvoiceRequestItem> getItems() {

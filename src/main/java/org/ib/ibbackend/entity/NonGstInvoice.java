@@ -65,6 +65,15 @@ public class NonGstInvoice {
     @Column(name = "grand_total", nullable = false, precision = 12, scale = 2)
     private BigDecimal grandTotal = BigDecimal.ZERO;
 
+    @Column(name = "promo_offer_id")
+    private Long promoOfferId;
+
+    @Column(name = "promo_code", length = 32)
+    private String promoCode;
+
+    @Column(name = "promo_discount_amount", nullable = false, precision = 12, scale = 2)
+    private BigDecimal promoDiscountAmount = BigDecimal.ZERO;
+
     @Column(name = "paid_amount", nullable = false, precision = 12, scale = 2)
     private BigDecimal paidAmount = BigDecimal.ZERO;
 
@@ -213,6 +222,30 @@ public class NonGstInvoice {
 
     public void setGrandTotal(BigDecimal grandTotal) {
         this.grandTotal = grandTotal;
+    }
+
+    public Long getPromoOfferId() {
+        return promoOfferId;
+    }
+
+    public void setPromoOfferId(Long promoOfferId) {
+        this.promoOfferId = promoOfferId;
+    }
+
+    public String getPromoCode() {
+        return promoCode;
+    }
+
+    public void setPromoCode(String promoCode) {
+        this.promoCode = promoCode;
+    }
+
+    public BigDecimal getPromoDiscountAmount() {
+        return promoDiscountAmount == null ? BigDecimal.ZERO : promoDiscountAmount;
+    }
+
+    public void setPromoDiscountAmount(BigDecimal promoDiscountAmount) {
+        this.promoDiscountAmount = promoDiscountAmount == null ? BigDecimal.ZERO : promoDiscountAmount;
     }
 
     public BigDecimal getPaidAmount() {

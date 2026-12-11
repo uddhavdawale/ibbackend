@@ -6,12 +6,15 @@ import org.ib.ibbackend.entity.TenantAssetType;
 import org.ib.ibbackend.entity.Organization;
 import org.ib.ibbackend.entity.User;
 import org.ib.ibbackend.filter.TenantContext;
+import org.ib.ibbackend.pharmacy.entity.StoreType;
+import org.ib.ibbackend.retail.entity.RetailBusinessCategory;
 import org.ib.ibbackend.repository.TenantRepository;
 import org.ib.ibbackend.repository.UserRepository;
 import org.ib.ibbackend.security.UserRolePolicy;
 import org.ib.ibbackend.service.AuditLogService;
 import org.ib.ibbackend.service.InvoiceIssuerResolver;
 import org.ib.ibbackend.service.TenantAssetService;
+import org.ib.ibbackend.service.SensitiveFieldEncryptionService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -36,6 +39,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 
 @RestController
 @RequestMapping("/api/shop")
@@ -47,6 +52,9 @@ public class ShopController {
 
     @Autowired(required = false)
     private AuditLogService auditLogService;
+
+    @Autowired(required = false)
+    private SensitiveFieldEncryptionService sensitiveFieldEncryptionService;
 
     @Autowired
     public ShopController(UserRepository userRepository,
@@ -84,10 +92,21 @@ public class ShopController {
         shop.put("shopName", businessName);
         shop.put("displayName", businessName);
         shop.put("ownerName", user.getOwnerName());
+        shop.put("dateOfBirth", user.getDateOfBirth());
         shop.put("email", firstNonBlank(tenant != null ? tenant.getEmail() : null, user.getEmail()));
         shop.put("phone", firstNonBlank(tenant != null ? tenant.getPhone() : null, user.getPhone()));
         shop.put("gstin", firstNonBlank(tenant != null ? tenant.getGstin() : null, user.getGstin()));
         shop.put("canCreateGstInvoice", InvoiceIssuerResolver.hasValidStoreGstin(user));
+        StoreType storeType = tenant != null ? tenant.getStoreType() : null;
+        boolean pharmacyInventoryEnabled = storeType != null && storeType.usesPharmacyInventory();
+        RetailBusinessCategory businessCategory = tenant != null ? tenant.getRetailBusinessCategory() : null;
+        if (storeType == StoreType.RETAIL && businessCategory == null) {
+            businessCategory = RetailBusinessCategory.GENERAL;
+        }
+        shop.put("storeType", storeType != null ? storeType.name() : null);
+        shop.put("pharmacyInventoryEnabled", pharmacyInventoryEnabled);
+        shop.put("businessCategory", pharmacyInventoryEnabled || businessCategory == null
+                ? null : businessCategory.name());
         shop.put("pan", user.getPan());
         shop.put("role", user.getRole());
         shop.put("address", firstNonBlank(tenant != null ? tenant.getAddress() : null, user.getAddress()));
@@ -143,6 +162,7 @@ public class ShopController {
             @RequestParam(value = "state", required = false) String state,
             @RequestParam(value = "gstin", required = false) String gstin,
             @RequestParam(value = "phone", required = false) String phone,
+            @RequestParam(value = "dateOfBirth", required = false) String dateOfBirth,
             @RequestParam(value = "storeEmail", required = false) String storeEmail,
             @RequestParam(value = "logo", required = false) MultipartFile logo,
             @RequestParam(value = "gstCertificate", required = false) MultipartFile gstCertificate,
@@ -151,6 +171,10 @@ public class ShopController {
         User user = requireRetailer();
         Tenant tenant = requireTenant(user);
 
+        gstin = decryptSensitiveField("gstin", gstin);
+        phone = decryptSensitiveField("phone", phone);
+        dateOfBirth = decryptSensitiveField("dateOfBirth", dateOfBirth);
+        LocalDate parsedDateOfBirth = parseDateOfBirth(dateOfBirth);
         validateLength(address, 500, "address");
         validateLength(city, 100, "city");
         validateLength(pincode, 20, "pincode");
@@ -160,7 +184,8 @@ public class ShopController {
         validateLength(storeEmail, 255, "storeEmail");
 
         boolean profileChanged = address != null || city != null || pincode != null
-                || state != null || gstin != null || phone != null || storeEmail != null;
+                || state != null || gstin != null || phone != null
+                || parsedDateOfBirth != null || storeEmail != null;
         if (address != null) {
             tenant.setAddress(trimToNull(address));
             user.setAddress(trimToNull(address));
@@ -188,6 +213,12 @@ public class ShopController {
         if (phone != null) {
             tenant.setPhone(trimToNull(phone));
             user.setPhone(tenant.getPhone());
+        }
+        if (parsedDateOfBirth != null) {
+            if (parsedDateOfBirth.isAfter(LocalDate.now())) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Date of birth cannot be in the future");
+            }
+            user.setDateOfBirth(parsedDateOfBirth);
         }
         if (storeEmail != null) {
             String normalizedEmail = trimToNull(storeEmail);
@@ -296,6 +327,22 @@ public class ShopController {
         if (value != null && value.trim().length() > maxLength) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST, fieldName + " must be at most " + maxLength + " characters");
+        }
+    }
+
+    private String decryptSensitiveField(String fieldName, String value) {
+        return sensitiveFieldEncryptionService == null
+                ? value : sensitiveFieldEncryptionService.decryptSensitiveFormField(fieldName, value);
+    }
+
+    private LocalDate parseDateOfBirth(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        try {
+            return LocalDate.parse(value.trim());
+        } catch (DateTimeParseException ex) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "dateOfBirth must use YYYY-MM-DD format");
         }
     }
 

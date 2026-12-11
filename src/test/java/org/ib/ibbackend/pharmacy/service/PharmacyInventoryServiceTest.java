@@ -83,6 +83,47 @@ class PharmacyInventoryServiceTest {
     }
 
     @Test
+    void batchListShowsLooseTabletsSeparatelyFromCompleteStrips() {
+        PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
+        PharmacyBatchMovementRepository batchMovements = mock(PharmacyBatchMovementRepository.class);
+        ProductRepository products = mock(ProductRepository.class);
+        TenantRepository tenants = mock(TenantRepository.class);
+        UserRepository users = mock(UserRepository.class);
+        PharmacyInventoryService service = new PharmacyInventoryService(
+                batches, batchMovements, products, tenants, mock(InventoryMovementRepository.class),
+                users, mock(PharmacyStocktakeRepository.class));
+        Tenant tenant = new Tenant();
+        tenant.setId(7);
+        tenant.setStoreType(StoreType.MEDICAL);
+        User owner = new User();
+        owner.setEmail("owner@example.com");
+        owner.setRole("store_admin");
+        owner.setTenant(tenant);
+        Product product = product(9);
+        product.setInventoryUnit("tablet");
+        product.setPurchaseUnit("strip");
+        product.setUnitsPerPurchaseUnit(12);
+        PharmacyBatch batch = batch(product, 9);
+        when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
+        when(tenants.findById(7L)).thenReturn(Optional.of(tenant));
+        when(users.findByEmail("owner@example.com")).thenReturn(Optional.of(owner));
+        when(batches.searchTenantBatches(eq(7L), isNull(), eq(false), eq(false),
+                isNull(), eq(false), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of(batch)));
+        TenantContext.setCurrentTenant(7L);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken("owner@example.com", null, List.of()));
+
+        var result = service.listBatches(null, false, null, 0, 50).getContent().get(0);
+
+        assertEquals(9, result.get("availableQuantity"));
+        assertEquals("tablet", result.get("inventoryUnit"));
+        assertEquals("strip", result.get("purchaseUnit"));
+        assertEquals(0, result.get("fullPurchaseUnitQuantity"));
+        assertEquals(9, result.get("looseInventoryUnitQuantity"));
+    }
+
+    @Test
     void replaysAReceiptWithTheSameIdempotencyKeyWithoutAddingStockTwice() {
         PharmacyBatchRepository batches = mock(PharmacyBatchRepository.class);
         PharmacyBatchMovementRepository batchMovements = mock(PharmacyBatchMovementRepository.class);

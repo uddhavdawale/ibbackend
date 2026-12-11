@@ -24,6 +24,9 @@ public class PharmacyPurchaseReceiptItem {
     @Column(nullable = false)
     private Integer quantity;
 
+    @Column(name = "inventory_quantity", nullable = false)
+    private Integer inventoryQuantity = 0;
+
     public Long getId() { return id; }
     public PharmacyPurchaseReceipt getReceipt() { return receipt; }
     public void setReceipt(PharmacyPurchaseReceipt receipt) { this.receipt = receipt; }
@@ -33,4 +36,6 @@ public class PharmacyPurchaseReceiptItem {
     public void setBatch(PharmacyBatch batch) { this.batch = batch; }
     public Integer getQuantity() { return quantity; }
     public void setQuantity(Integer quantity) { this.quantity = quantity; }
+    public Integer getInventoryQuantity() { return inventoryQuantity; }
+    public void setInventoryQuantity(Integer inventoryQuantity) { this.inventoryQuantity = inventoryQuantity; }
 }

@@ -1,5 +1,6 @@
 package org.ib.ibbackend.dto;
 
+import java.time.LocalDate;
 
 
 public class SignupRequest {
@@ -9,6 +10,7 @@ public class SignupRequest {
     private String username;
     private String email;
     private String phone;
+    private LocalDate dateOfBirth;
     private String passwordHash;  // Raw password from frontend; backend hashes with Argon2id
     private String role;
     private Long tenantId;
@@ -16,6 +18,7 @@ public class SignupRequest {
     private String pan;
     private String address;
     private String storeType;
+    private String businessCategory;
 
     public String getBusinessName() {
         return businessName;
@@ -51,6 +54,14 @@ public class SignupRequest {
 
     public void setPhone(String phone) {
         this.phone = phone;
+    }
+
+    public LocalDate getDateOfBirth() {
+        return dateOfBirth;
+    }
+
+    public void setDateOfBirth(LocalDate dateOfBirth) {
+        this.dateOfBirth = dateOfBirth;
     }
 
     public String getPasswordHash() {
@@ -107,6 +118,14 @@ public class SignupRequest {
 
     public void setStoreType(String storeType) {
         this.storeType = storeType;
+    }
+
+    public String getBusinessCategory() {
+        return businessCategory;
+    }
+
+    public void setBusinessCategory(String businessCategory) {
+        this.businessCategory = businessCategory;
     }
 
     public String getCity() {
