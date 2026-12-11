@@ -10,6 +10,7 @@ import org.ib.ibbackend.repository.TenantRepository;
 import org.ib.ibbackend.security.UserRolePolicy;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
@@ -124,7 +125,13 @@ public class UserProvisioningService {
         user.setBusinessName(businessName);
         user.setOwnerName(request.getOwnerName() == null || request.getOwnerName().isBlank() ? "Owner" : request.getOwnerName().trim());
         user.setRole(normalizeRole(request.getRole() == null || request.getRole().isBlank() ? "store_admin" : request.getRole()));
-        user.setTenant(createUniqueTenantForUser(businessName, normalizedEmail, request));
+        Tenant tenant = createUniqueTenantForUser(businessName, normalizedEmail, request);
+        user.setTenant(tenant);
+        if ("store_admin".equals(user.getRole()) && tenant.getStoreType() == StoreType.RETAIL) {
+            user.setApprovalStatus(RetailerStatus.APPROVED);
+            user.setApprovedAt(LocalDateTime.now());
+            user.setDisabled(false);
+        }
         return user;
     }
 

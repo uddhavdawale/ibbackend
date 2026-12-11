@@ -219,7 +219,7 @@ class RetailerAdminServiceTest {
     }
 
     @Test
-    void shouldKeepNewSignupInPendingApprovalState() {
+    void shouldAutoApproveNewRetailSignup() {
         TenantRepository tenantRepository = mock(TenantRepository.class);
         PasswordSecurityService passwordSecurityService = mock(PasswordSecurityService.class);
         when(passwordSecurityService.hashNewPassword("StrongPassword123")).thenReturn("hashed-password");
@@ -236,8 +236,33 @@ class RetailerAdminServiceTest {
 
         User saved = service.provisionUser(request, "demo@example.com", "demostore", Optional.empty());
 
+        assertEquals(RetailerStatus.APPROVED, saved.getApprovalStatus());
+        assertFalse(saved.isDisabled());
+        assertNotNull(saved.getApprovedAt());
+    }
+
+    @Test
+    void shouldKeepPharmacySignupInPendingApprovalState() {
+        TenantRepository tenantRepository = mock(TenantRepository.class);
+        PasswordSecurityService passwordSecurityService = mock(PasswordSecurityService.class);
+        when(passwordSecurityService.hashNewPassword("StrongPassword123")).thenReturn("hashed-password");
+        when(tenantRepository.save(any(Tenant.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        UserProvisioningService service = new UserProvisioningService(tenantRepository, passwordSecurityService);
+        SignupRequest request = new SignupRequest();
+        request.setBusinessName("Demo Pharmacy");
+        request.setOwnerName("Demo Owner");
+        request.setUsername("demopharmacy");
+        request.setEmail("pharmacy@example.com");
+        request.setPasswordHash("StrongPassword123");
+        request.setRole("store_admin");
+        request.setStoreType("PHARMACY");
+
+        User saved = service.provisionUser(request, "pharmacy@example.com", "demopharmacy", Optional.empty());
+
         assertEquals(RetailerStatus.PENDING_APPROVAL, saved.getApprovalStatus());
         assertTrue(saved.isDisabled());
+        assertNull(saved.getApprovedAt());
     }
 
     @Test
