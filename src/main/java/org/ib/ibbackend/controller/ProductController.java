@@ -119,7 +119,7 @@ public class ProductController {
                 product.getCreatedAt(),
                 tenantId,
                 product.getUploadedBy() != null ? product.getUploadedBy().getId() : null,
-                rates.get(hsn),
+                hsn != null ? rates.get(hsn) : null,
                 hsnTaxRateService.rateStatus(hsn, rates)
         );
     }

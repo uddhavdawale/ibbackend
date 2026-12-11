@@ -36,7 +36,6 @@ public class BillingController {
         }
     }
 
-    // Reuse /api/products for billing (size=1000)
     @GetMapping("/products")
     public ResponseEntity<Page<Product>> getBillingProducts(
             @RequestParam(defaultValue = "0") int page,
@@ -54,7 +53,7 @@ public class BillingController {
         Map<String, java.math.BigDecimal> rates = hsnTaxRateService.ratesForProducts(products.getContent());
         products.getContent().forEach(product -> {
             String hsn = HsnTaxRateService.normalizeCode(product.getHsnSac());
-            product.setGstRate(rates.get(hsn));
+            product.setGstRate(hsn != null ? rates.get(hsn) : null);
             product.setGstRateStatus(hsnTaxRateService.rateStatus(hsn, rates));
         });
         return ResponseEntity.ok(products);
