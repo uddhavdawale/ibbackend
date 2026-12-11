@@ -13,6 +13,6 @@ public record RetailSupplierInvoiceRequest(
         @NotBlank @Size(max = 120) String invoiceNumber,
         @NotNull LocalDate invoiceDate,
         LocalDate dueDate,
-        @NotNull @DecimalMin(value = "0.01") @Digits(integer = 10, fraction = 2) BigDecimal invoiceAmount
+        @DecimalMin(value = "0.01") @Digits(integer = 10, fraction = 2) BigDecimal invoiceAmount
 ) {
 }

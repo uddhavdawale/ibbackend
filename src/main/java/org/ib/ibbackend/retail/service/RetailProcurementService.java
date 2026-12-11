@@ -28,9 +28,12 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 @Service
@@ -38,6 +41,8 @@ public class RetailProcurementService {
     private static final int MAX_PAGE_SIZE = 100;
     private static final BigDecimal ZERO = new BigDecimal("0.00");
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Kolkata");
+    private static final DateTimeFormatter PURCHASE_ORDER_MONTH_FORMAT = DateTimeFormatter.ofPattern("yyyyMM");
+    private static final SecureRandom PURCHASE_ORDER_RANDOM = new SecureRandom();
     private static final Set<String> PAYMENT_METHODS =
             Set.of("CASH", "BANK_TRANSFER", "UPI", "CARD", "CHEQUE", "OTHER");
 
@@ -110,6 +115,32 @@ public class RetailProcurementService {
                 .map(this::supplierView);
     }
 
+    @Transactional(readOnly = true)
+    public Page<Map<String, Object>> listProducts(String search, int page, int size) {
+        Long tenantId = requireRetailTenant();
+        String normalizedSearch = search == null ? "" : search.trim();
+        Page<Product> products = normalizedSearch.isEmpty()
+                ? productRepository.findByTenantId(tenantId, pageable(page, size, "name"))
+                : productRepository.findBySearchAndTenantId(
+                        tenantId, normalizedSearch, pageable(page, size, "name"));
+        return products.map(product -> {
+            Map<String, Object> view = new LinkedHashMap<>();
+            view.put("id", product.getId());
+            view.put("name", product.getName());
+            view.put("sku", product.getSku());
+            view.put("quantity", product.getQuantity());
+            view.put("inventoryUnit", product.getInventoryUnit());
+            view.put("purchaseUnit", product.getPurchaseUnit());
+            view.put("unitsPerPurchaseUnit", product.getUnitsPerPurchaseUnit());
+            return view;
+        });
+    }
+
+    @Transactional(readOnly = true)
+    public String generatePurchaseOrderNumber() {
+        return generateAvailablePurchaseOrderNumber(requireRetailTenant());
+    }
+
     @Transactional
     public Map<String, Object> updateSupplier(Long supplierId, RetailSupplierRequest request) {
         Long tenantId = requireWriterTenant();
@@ -175,8 +206,8 @@ public class RetailProcurementService {
         Long tenantId = requireWriterTenant();
         User user = currentUser();
         String number = trimToNull(request.purchaseOrderNumber());
-        if (number == null) {
-            throw badRequest("Purchase order number is required");
+        if (number == null || !number.matches("PO\\d{6}-\\d{2}")) {
+            number = generateAvailablePurchaseOrderNumber(tenantId);
         }
         if (orderRepository.existsByTenantIdAndPurchaseOrderNumber(tenantId, number)) {
             throw conflict("Purchase order number already exists");
@@ -226,6 +257,19 @@ public class RetailProcurementService {
             order.addItem(item);
         }
         return orderView(orderRepository.save(order), false);
+    }
+
+    private String generateAvailablePurchaseOrderNumber(Long tenantId) {
+        String yearMonth = YearMonth.now(BUSINESS_ZONE).format(PURCHASE_ORDER_MONTH_FORMAT);
+        int firstSuffix = PURCHASE_ORDER_RANDOM.nextInt(100);
+        for (int offset = 0; offset < 100; offset++) {
+            int suffix = (firstSuffix + offset) % 100;
+            String number = "PO" + yearMonth + "-" + String.format(Locale.ROOT, "%02d", suffix);
+            if (!orderRepository.existsByTenantIdAndPurchaseOrderNumber(tenantId, number)) {
+                return number;
+            }
+        }
+        throw conflict("Unable to generate an available purchase order number for this month");
     }
 
     @Transactional(readOnly = true)
@@ -349,7 +393,9 @@ public class RetailProcurementService {
             throw conflict("Receive goods before recording the supplier invoice");
         }
         String invoiceNumber = request.invoiceNumber().trim();
-        BigDecimal invoiceAmount = money(request.invoiceAmount());
+        BigDecimal calculatedInvoiceAmount = calculateReceivedInvoiceAmount(order);
+        BigDecimal invoiceAmount = request.invoiceAmount() == null
+                ? calculatedInvoiceAmount : money(request.invoiceAmount());
         if (order.getSupplierInvoiceNumber() != null) {
             boolean sameInvoice = order.getSupplierInvoiceNumber().equals(invoiceNumber)
                     && Objects.equals(order.getInvoiceDate(), request.invoiceDate())
@@ -636,6 +682,7 @@ public class RetailProcurementService {
         view.put("invoiceDate", order.getInvoiceDate());
         view.put("dueDate", order.getDueDate());
         view.put("invoiceAmount", order.getInvoiceAmount());
+        view.put("calculatedInvoiceAmount", calculateReceivedInvoiceAmount(order));
         view.put("notes", order.getNotes());
         view.put("createdAt", order.getCreatedAt());
         view.put("items", order.getItems().stream().map(item -> {
@@ -671,6 +718,16 @@ public class RetailProcurementService {
                     tenantId, order.getId()).stream().map(returned -> supplierReturnView(returned, false)).toList());
         }
         return view;
+    }
+
+    private BigDecimal calculateReceivedInvoiceAmount(RetailPurchaseOrder order) {
+        return order.getItems().stream()
+                .map(item -> item.getUnitCost()
+                        .multiply(BigDecimal.valueOf(item.getReceivedQuantity()))
+                        .multiply(BigDecimal.ONE.add(item.getTaxRate().movePointLeft(2)))
+                        .setScale(2, RoundingMode.HALF_UP))
+                .reduce(ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
     }
 
     private Map<String, Object> payableSummary(RetailPurchaseOrder order) {

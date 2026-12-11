@@ -31,6 +31,14 @@ public class RetailProcurementController {
         return procurementService.listSuppliers(page, size);
     }
 
+    @GetMapping("/products")
+    public Page<Map<String, Object>> listProducts(
+            @RequestParam(defaultValue = "") String search,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "50") int size) {
+        return procurementService.listProducts(search, page, size);
+    }
+
     @PutMapping("/suppliers/{supplierId}")
     public Map<String, Object> updateSupplier(@PathVariable Long supplierId,
                                                @Valid @RequestBody RetailSupplierRequest request) {
@@ -54,6 +62,11 @@ public class RetailProcurementController {
     public ResponseEntity<Map<String, Object>> createPurchaseOrder(
             @Valid @RequestBody RetailPurchaseOrderRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED).body(procurementService.createPurchaseOrder(request));
+    }
+
+    @GetMapping("/purchase-orders/number")
+    public Map<String, String> generatePurchaseOrderNumber() {
+        return Map.of("purchaseOrderNumber", procurementService.generatePurchaseOrderNumber());
     }
 
     @GetMapping("/purchase-orders")

@@ -15,9 +15,12 @@ import org.ib.ibbackend.retail.entity.*;
 import org.ib.ibbackend.retail.repository.*;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.data.domain.PageImpl;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -80,7 +83,7 @@ class RetailProcurementServiceTest {
         supplier.setActive(true);
 
         when(suppliers.findByIdAndTenantId(5L, 7L)).thenReturn(Optional.of(supplier));
-        when(orders.existsByTenantIdAndPurchaseOrderNumber(7L, "PO-R-1")).thenReturn(false);
+        when(orders.existsByTenantIdAndPurchaseOrderNumber(eq(7L), anyString())).thenReturn(false);
         when(products.findByIdAndTenantId(1L, 7L)).thenReturn(Optional.of(product));
         AtomicReference<RetailPurchaseOrder> storedOrder = new AtomicReference<>();
         when(orders.save(any(RetailPurchaseOrder.class))).thenAnswer(invocation -> {
@@ -92,12 +95,16 @@ class RetailProcurementServiceTest {
             storedOrder.set(order);
             return order;
         });
-        RetailPurchaseOrderRequest orderRequest = new RetailPurchaseOrderRequest(5L, "PO-R-1", null, List.of(
+        RetailPurchaseOrderRequest orderRequest = new RetailPurchaseOrderRequest(
+                5L, "PO-20261211-D9B35359-B756-405F-8A5E", null, List.of(
                 new RetailPurchaseOrderRequest.Item(1L, 1, new BigDecimal("48.00"),
                         BigDecimal.ZERO, "strip")));
         Map<String, Object> orderView = service.createPurchaseOrder(orderRequest);
         RetailPurchaseOrder order = storedOrder.get();
         RetailPurchaseOrderItem orderItem = order.getItems().get(0);
+        assertTrue(order.getPurchaseOrderNumber().matches("PO\\d{6}-\\d{2}"));
+        assertEquals(11, order.getPurchaseOrderNumber().length());
+        assertEquals(order.getPurchaseOrderNumber(), orderView.get("purchaseOrderNumber"));
         assertEquals(12, ((Map<?, ?>) ((List<?>) orderView.get("items")).get(0))
                 .get("orderedInventoryQuantity"));
 
@@ -176,6 +183,102 @@ class RetailProcurementServiceTest {
         when(tenants.findByIdForInventoryRead(7L)).thenReturn(Optional.of(tenant));
 
         assertThrows(ResponseStatusException.class, () -> service.listSuppliers(0, 50));
+    }
+
+    @Test
+    void purchaseOrderProductSearchReturnsOnlyCurrentRetailersProducts() {
+        Tenant tenant = retailTenant();
+        User user = inventoryManager(tenant);
+        Product product = product(tenant);
+        authenticate(tenant, user);
+        when(products.findBySearchAndTenantId(eq(7L), eq("clothing"), any()))
+                .thenReturn(new PageImpl<>(List.of(product)));
+
+        var result = service.listProducts(" clothing ", 0, 50);
+
+        assertEquals(1, result.getTotalElements());
+        assertEquals(1L, ((Map<?, ?>) result.getContent().get(0)).get("id"));
+        assertEquals("Clothing item", ((Map<?, ?>) result.getContent().get(0)).get("name"));
+        assertEquals("strip", ((Map<?, ?>) result.getContent().get(0)).get("purchaseUnit"));
+        verify(products).findBySearchAndTenantId(eq(7L), eq("clothing"), any());
+    }
+
+    @Test
+    void supplierInvoiceDefaultsToReceivedLinesIncludingTax() {
+        Tenant tenant = retailTenant();
+        User user = inventoryManager(tenant);
+        RetailSupplier supplier = supplier(tenant);
+        RetailPurchaseOrder order = new RetailPurchaseOrder();
+        order.setId(71L);
+        order.setTenant(tenant);
+        order.setSupplier(supplier);
+        order.setPurchaseOrderNumber("PO202612-33");
+        order.setStatus("ORDERED");
+        RetailPurchaseOrderItem item = new RetailPurchaseOrderItem();
+        item.setProduct(product(tenant));
+        item.setOrderedQuantity(5);
+        item.setReceivedQuantity(2);
+        item.setUnitCost(new BigDecimal("100.00"));
+        item.setTaxRate(new BigDecimal("5.00"));
+        order.addItem(item);
+        authenticate(tenant, user);
+        when(orders.findByIdAndTenantIdForUpdate(71L, 7L)).thenReturn(Optional.of(order));
+        when(orders.existsByTenantIdAndSupplierIdAndSupplierInvoiceNumber(7L, 5L, "SUP-INV-1"))
+                .thenReturn(false);
+        when(orders.save(order)).thenReturn(order);
+        when(payments.sumPaymentsByOrder(7L, 71L)).thenReturn(BigDecimal.ZERO);
+        when(returnItems.sumCreditsByOrder(71L)).thenReturn(BigDecimal.ZERO);
+        when(ledger.save(any(RetailSupplierLedgerEntry.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+
+        Map<String, Object> result = service.recordSupplierInvoice(71L,
+                new RetailSupplierInvoiceRequest(
+                        "SUP-INV-1", LocalDate.of(2026, 12, 11), null, null));
+
+        assertEquals(new BigDecimal("210.00"), order.getInvoiceAmount());
+        assertEquals(new BigDecimal("210.00"), result.get("calculatedInvoiceAmount"));
+        verify(ledger).save(argThat(entry ->
+                entry.getEntryType().equals("SUPPLIER_BILL")
+                        && entry.getBalanceDelta().compareTo(new BigDecimal("210.00")) == 0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"180.00", "230.00"})
+    void supplierInvoiceAllowsAmountBelowOrAboveCalculatedTotal(String enteredAmount) {
+        Tenant tenant = retailTenant();
+        User user = inventoryManager(tenant);
+        RetailSupplier supplier = supplier(tenant);
+        RetailPurchaseOrder order = new RetailPurchaseOrder();
+        order.setId(71L);
+        order.setTenant(tenant);
+        order.setSupplier(supplier);
+        order.setPurchaseOrderNumber("PO202612-33");
+        order.setStatus("ORDERED");
+        RetailPurchaseOrderItem item = new RetailPurchaseOrderItem();
+        item.setProduct(product(tenant));
+        item.setOrderedQuantity(5);
+        item.setReceivedQuantity(2);
+        item.setUnitCost(new BigDecimal("100.00"));
+        item.setTaxRate(new BigDecimal("5.00"));
+        order.addItem(item);
+        authenticate(tenant, user);
+        when(orders.findByIdAndTenantIdForUpdate(71L, 7L)).thenReturn(Optional.of(order));
+        when(orders.existsByTenantIdAndSupplierIdAndSupplierInvoiceNumber(
+                        7L, 5L, "SUP-INV-" + enteredAmount)).thenReturn(false);
+        when(orders.save(order)).thenReturn(order);
+        when(payments.sumPaymentsByOrder(7L, 71L)).thenReturn(BigDecimal.ZERO);
+        when(returnItems.sumCreditsByOrder(71L)).thenReturn(BigDecimal.ZERO);
+        when(ledger.save(any(RetailSupplierLedgerEntry.class)))
+                        .thenAnswer(invocation -> invocation.getArgument(0));
+        BigDecimal amount = new BigDecimal(enteredAmount);
+
+        Map<String, Object> result = service.recordSupplierInvoice(71L,
+                        new RetailSupplierInvoiceRequest(
+                                "SUP-INV-" + enteredAmount, LocalDate.of(2026, 12, 11), null, amount));
+
+        assertEquals(amount, order.getInvoiceAmount());
+        assertEquals(new BigDecimal("210.00"), result.get("calculatedInvoiceAmount"));
+        verify(ledger).save(argThat(entry -> entry.getBalanceDelta().compareTo(amount) == 0));
     }
 
     @Test
